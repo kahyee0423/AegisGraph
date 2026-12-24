@@ -17,22 +17,107 @@ from aegisgraph.schema import (
     SecurityGraph,
 )
 
+_REDACTED = "<REDACTED_SECRET>"
+
 _SENSITIVE_KEY_PATTERNS = re.compile(
     r"(KEY|TOKEN|SECRET|PASSWORD|PASS|AUTH|CREDENTIAL|DATABASE_URL|CONN|DSN|COOKIE|PRIVATE)",
     re.IGNORECASE,
 )
 
+# Connection strings with embedded credentials: proto://user:pass@host
+_CONN_STRING_RE = re.compile(
+    r"\b((?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?|https?)://)"
+    r"([^:@/\s]+):([^@/\s]+)@",
+    re.IGNORECASE,
+)
+
+# Common secret/API token prefixes
+_TOKEN_PREFIX_RE = re.compile(
+    r"\b(?:"
+    r"sk-(?:proj-|ant-)?[A-Za-z0-9_-]{12,}|"
+    r"sk_(?:live|test)_[A-Za-z0-9]{12,}|"
+    r"gh[pousr]_[A-Za-z0-9_]{16,}|"
+    r"xox[baprs]-[A-Za-z0-9-]{10,}|"
+    r"ATATT3x[A-Za-z0-9_-]{12,}|"
+    r"AKIA[0-9A-Z]{16}|"
+    r"AIza[0-9A-Za-z_-]{20,}"
+    r")\b"
+)
+
+_BEARER_RE = re.compile(r"\b(Bearer\s+)[A-Za-z0-9._-]{12,}", re.IGNORECASE)
+
+_INLINE_FLAG_SECRET_RE = re.compile(
+    r"^(--?(?:api[-_]?key|token|secret|password|passwd|auth[-_]?token|access[-_]?key|private[-_]?key|dsn|connection[-_]?string)=)(.+)$",
+    re.IGNORECASE,
+)
+
+_SPLIT_FLAG_SECRET_RE = re.compile(
+    r"^--?(?:api[-_]?key|token|secret|password|passwd|auth[-_]?token|access[-_]?key|private[-_]?key|dsn|connection[-_]?string)$",
+    re.IGNORECASE,
+)
+
+
+def scrub_arg_string(value: str) -> tuple[str, bool]:
+    """Scrub connection strings, token prefixes, and inline CLI secret flags in an arg."""
+    if value == _REDACTED:
+        return value, True
+
+    changed = False
+    result = value
+
+    inline = _INLINE_FLAG_SECRET_RE.match(result)
+    if inline:
+        return f"{inline.group(1)}{_REDACTED}", True
+
+    def _conn_repl(m: re.Match[str]) -> str:
+        nonlocal changed
+        changed = True
+        return f"{m.group(1)}{m.group(2)}:{_REDACTED}@"
+
+    result = _CONN_STRING_RE.sub(_conn_repl, result)
+
+    new_result, n_tok = _TOKEN_PREFIX_RE.subn(_REDACTED, result)
+    if n_tok > 0:
+        changed = True
+        result = new_result
+
+    new_result, n_bearer = _BEARER_RE.subn(rf"\1{_REDACTED}", result)
+    if n_bearer > 0:
+        changed = True
+        result = new_result
+
+    return result, changed or (_REDACTED in result)
+
 
 def redact_mcp_config(raw_config: dict[str, Any]) -> dict[str, Any]:
-    """Return a deep copy with all environment secret values scrubbed."""
+    """Return a deep copy with all `env` values and `args` secrets scrubbed."""
     sanitized = copy.deepcopy(raw_config)
     servers = sanitized.get("mcpServers", {})
     if isinstance(servers, dict):
         for cfg in servers.values():
-            if isinstance(cfg, dict) and isinstance(cfg.get("env"), dict):
-                cfg["env"] = {
-                    k: "<REDACTED_SECRET>" for k in cfg["env"].keys()
-                }
+            if not isinstance(cfg, dict):
+                continue
+
+            if isinstance(cfg.get("env"), dict):
+                cfg["env"] = {k: _REDACTED for k in cfg["env"].keys()}
+
+            if isinstance(cfg.get("args"), list):
+                args = cfg["args"]
+                i = 0
+                while i < len(args):
+                    item = args[i]
+                    if isinstance(item, str):
+                        if (
+                            _SPLIT_FLAG_SECRET_RE.match(item)
+                            and i + 1 < len(args)
+                            and isinstance(args[i + 1], str)
+                        ):
+                            args[i + 1] = _REDACTED
+                            i += 2
+                            continue
+                        scrubbed, _ = scrub_arg_string(item)
+                        args[i] = scrubbed
+                    i += 1
     return sanitized
 
 
@@ -48,7 +133,7 @@ def parse_mcp_config(
 ) -> SecurityGraph:
     """
     Deterministically parse an mcp.json / claude_desktop_config.json into a SecurityGraph.
-    Zero LLM calls; secret values are redacted immediately.
+    Zero LLM calls; secret values in both `env` and `args` are redacted immediately.
     """
     safe_config = redact_mcp_config(raw_config)
     mcp_servers = safe_config.get("mcpServers", {})
@@ -158,6 +243,36 @@ def parse_mcp_config(
                         owasp_tags=[OwaspTag.MCP01, OwaspTag.ASI03],
                     )
                 )
+
+        # Wire CLI-arg secrets (e.g. postgres://user:<REDACTED_SECRET>@host or --api-key=<REDACTED_SECRET>)
+        if any(_REDACTED in a for a in args):
+            arg_ident_id = f"identity_{_slug(server_name)}_cli_secret"
+            if arg_ident_id not in nodes:
+                nodes[arg_ident_id] = GraphNode(
+                    id=arg_ident_id,
+                    label=f"CLI Arg Secret ({server_name})",
+                    type=EntityType.IDENTITY,
+                    description=(
+                        f"Credential passed directly in CLI args for '{server_name}' "
+                        f"(value redacted; exposed in process list)."
+                    ),
+                    provenance=Provenance.DETERMINISTIC,
+                    is_private_data=True,
+                    owasp_tags=[OwaspTag.MCP01, OwaspTag.ASI03],
+                )
+            edges.append(
+                GraphEdge(
+                    id=f"edge_{tool_id}_uses_{arg_ident_id}",
+                    source=tool_id,
+                    target=arg_ident_id,
+                    type=EdgeType.USES_IDENTITY,
+                    label="passes secret in CLI args",
+                    risk_weight=8.5,
+                    mutable=True,
+                    remediation_cost=1.0,
+                    owasp_tags=[OwaspTag.MCP01, OwaspTag.ASI03],
+                )
+            )
 
         if profile:
             # External untrusted input surface (indirect prompt injection)
