@@ -79,6 +79,9 @@ def test_parse_mcp_and_what_if_and_blast_radius_and_cypher() -> None:
 
 
 def test_parse_nl_fallback() -> None:
+    from aegisgraph.api import nl_rate_limiter
+
+    nl_rate_limiter.reset()
     res = client.post(
         "/parse/nl",
         json={
@@ -93,3 +96,71 @@ def test_parse_nl_fallback() -> None:
     assert body["extraction_mode"] in {"gemini", "heuristic_fallback"}
     assert body["report"]["total_attack_paths"] >= 1
     assert all(n["provenance"] == "inferred" for n in body["graph"]["nodes"])
+
+
+def test_parse_nl_payload_limit_and_rate_limit() -> None:
+    from aegisgraph.api import nl_rate_limiter
+
+    nl_rate_limiter.reset()
+
+    # Oversized description (>4000 chars) rejected with 422
+    too_long = client.post("/parse/nl", json={"description": "A" * 4005})
+    assert too_long.status_code == 422
+
+    # Temporarily tighten limit to verify 429 behavior
+    orig_max = nl_rate_limiter.max_requests
+    nl_rate_limiter.max_requests = 2
+    try:
+        headers = {"x-forwarded-for": "203.0.113.42"}
+        r1 = client.post("/parse/nl", json={"description": "Support Agent reads email"}, headers=headers)
+        r2 = client.post("/parse/nl", json={"description": "Support Agent reads email"}, headers=headers)
+        r3 = client.post("/parse/nl", json={"description": "Support Agent reads email"}, headers=headers)
+        assert r1.status_code == 200
+        assert r2.status_code == 200
+        assert r3.status_code == 429
+        assert "retry-after" in r3.headers
+    finally:
+        nl_rate_limiter.max_requests = orig_max
+        nl_rate_limiter.reset()
+
+
+def test_osv_ttl_cache_avoids_duplicate_requests(monkeypatch) -> None:
+    import asyncio
+    from aegisgraph import osv_enricher
+
+    osv_enricher.clear_osv_cache()
+    call_count = 0
+
+    class _DummyResp:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict:
+            return {"results": [{"vulns": [{"id": "GHSA-test-1234"}]}]}
+
+    class _DummyClient:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def post(self, url, json):
+            nonlocal call_count
+            call_count += 1
+            return _DummyResp()
+
+    monkeypatch.setattr(osv_enricher.httpx, "AsyncClient", _DummyClient)
+
+    pkg = osv_enricher.PackageRef(ecosystem="npm", name="@test/mcp-pkg", version="1.0.0")
+    first = asyncio.run(osv_enricher.query_osv_batch([pkg]))
+    second = asyncio.run(osv_enricher.query_osv_batch([pkg]))
+
+    assert first == {"@test/mcp-pkg": ["GHSA-test-1234"]}
+    assert second == {"@test/mcp-pkg": ["GHSA-test-1234"]}
+    assert call_count == 1
+    osv_enricher.clear_osv_cache()
+

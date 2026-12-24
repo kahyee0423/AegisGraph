@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import time
 from dataclasses import dataclass
 
 import httpx
@@ -10,6 +11,15 @@ import httpx
 from aegisgraph.schema import EntityType, OwaspTag, SecurityGraph
 
 _OSV_BATCH_URL = "https://api.osv.dev/v1/querybatch"
+_OSV_CACHE_TTL_SECONDS = 6 * 3600  # 6 hours
+
+# In-memory TTL cache: (ecosystem, name, version) -> (expires_monotonic, cve_ids)
+_osv_cache: dict[tuple[str, str, str], tuple[float, list[str]]] = {}
+
+
+def clear_osv_cache() -> None:
+    """Clear the in-memory OSV CVE cache (useful for tests)."""
+    _osv_cache.clear()
 
 
 @dataclass(frozen=True)
@@ -96,14 +106,32 @@ def extract_package_ref(command: str, args: list[str]) -> PackageRef | None:
 
 
 async def query_osv_batch(
-    packages: list[PackageRef], timeout_seconds: float = 4.0
+    packages: list[PackageRef],
+    timeout_seconds: float = 4.0,
+    ttl_seconds: float = _OSV_CACHE_TTL_SECONDS,
 ) -> dict[str, list[str]]:
-    """Query OSV.dev batch API for known CVEs/GHSAs across extracted packages."""
+    """Query OSV.dev batch API with 6-hour in-memory TTL caching and graceful timeout fallback."""
     if not packages:
         return {}
 
-    queries = []
+    now = time.monotonic()
+    results: dict[str, list[str]] = {}
+    uncached: list[PackageRef] = []
+
     for pkg in packages:
+        cache_key = (pkg.ecosystem, pkg.name, pkg.version or "")
+        cached = _osv_cache.get(cache_key)
+        if cached and cached[0] > now:
+            if cached[1]:
+                results[pkg.name] = list(cached[1])
+        else:
+            uncached.append(pkg)
+
+    if not uncached:
+        return results
+
+    queries = []
+    for pkg in uncached:
         q: dict[str, object] = {
             "package": {"name": pkg.name, "ecosystem": pkg.ecosystem}
         }
@@ -118,14 +146,16 @@ async def query_osv_batch(
             payload = resp.json()
     except Exception:
         # Network unavailable or timeout — fail gracefully without breaking deterministic audit
-        return {}
+        return results
 
-    results: dict[str, list[str]] = {}
-    for pkg, entry in zip(packages, payload.get("results", [])):
+    expires_at = time.monotonic() + ttl_seconds
+    for pkg, entry in zip(uncached, payload.get("results", [])):
         vulns = entry.get("vulns", [])
-        ids = [v.get("id") for v in vulns if isinstance(v, dict) and v.get("id")]
+        ids = [v.get("id") for v in vulns if isinstance(v, dict) and v.get("id")][:10]
+        cache_key = (pkg.ecosystem, pkg.name, pkg.version or "")
+        _osv_cache[cache_key] = (expires_at, ids)
         if ids:
-            results[pkg.name] = ids[:10]
+            results[pkg.name] = ids
     return results
 
 

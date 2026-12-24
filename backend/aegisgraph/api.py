@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import os
+import time
+from collections import defaultdict, deque
 from typing import Any, Callable, Literal
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -25,6 +28,57 @@ from aegisgraph.schema import (
     WhatIfAction,
 )
 
+
+def _get_allowed_origins() -> list[str]:
+    """Build explicit CORS allowlist (never wildcard '*') from ALLOWED_ORIGINS + local dev."""
+    origins = ["http://localhost:3000", "http://127.0.0.1:3000"]
+    extra = os.getenv("ALLOWED_ORIGINS", "")
+    for item in extra.split(","):
+        cleaned = item.strip().rstrip("/")
+        if cleaned and cleaned != "*" and cleaned not in origins:
+            origins.append(cleaned)
+    return origins
+
+
+class _SlidingWindowRateLimiter:
+    """Lightweight per-IP sliding-window rate limiter to protect LLM quota."""
+
+    def __init__(self, max_requests: int = 10, window_seconds: int = 60) -> None:
+        self.max_requests = max_requests
+        self.window_seconds = window_seconds
+        self._hits: dict[str, deque[float]] = defaultdict(deque)
+
+    def check(self, client_ip: str) -> tuple[bool, int]:
+        now = time.monotonic()
+        cutoff = now - self.window_seconds
+        bucket = self._hits[client_ip]
+        while bucket and bucket[0] <= cutoff:
+            bucket.popleft()
+
+        if len(bucket) >= self.max_requests:
+            retry_after = max(1, int(self.window_seconds - (now - bucket[0])))
+            return False, retry_after
+
+        bucket.append(now)
+        return True, 0
+
+    def reset(self) -> None:
+        self._hits.clear()
+
+
+nl_rate_limiter = _SlidingWindowRateLimiter(
+    max_requests=int(os.getenv("AEGIS_NL_RATE_LIMIT_MAX", "10")),
+    window_seconds=int(os.getenv("AEGIS_NL_RATE_LIMIT_WINDOW_SECONDS", "60")),
+)
+
+
+def _extract_client_ip(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
 app = FastAPI(
     title="AegisGraph API",
     version="0.1.0",
@@ -33,10 +87,10 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000", "*"],
+    allow_origins=_get_allowed_origins(),
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization"],
 )
 
 _PRESETS: dict[str, tuple[str, str, Callable[[], SecurityGraph]]] = {
@@ -71,7 +125,7 @@ class GraphAuditResponse(BaseModel):
 
 class ParseMcpRequest(BaseModel):
     config: dict[str, Any]
-    graph_name: str = "MCP Developer Stack Audit"
+    graph_name: str = Field(default="MCP Developer Stack Audit", max_length=120)
     enrich_osv: bool = True
 
 
@@ -82,8 +136,10 @@ class ParseMcpResponse(BaseModel):
 
 
 class ParseNlRequest(BaseModel):
-    description: str = Field(..., min_length=5)
-    graph_name: str = "Natural-Language Architecture Audit"
+    description: str = Field(..., min_length=5, max_length=4000)
+    graph_name: str = Field(
+        default="Natural-Language Architecture Audit", max_length=120
+    )
 
 
 class ParseNlResponse(BaseModel):
@@ -94,7 +150,7 @@ class ParseNlResponse(BaseModel):
 
 class WhatIfRequest(BaseModel):
     graph: SecurityGraph
-    actions: list[WhatIfAction]
+    actions: list[WhatIfAction] = Field(..., max_length=50)
 
 
 class BlastRadiusRequest(BaseModel):
@@ -151,7 +207,16 @@ async def parse_mcp(req: ParseMcpRequest) -> ParseMcpResponse:
 
 
 @app.post("/parse/nl", response_model=ParseNlResponse)
-def parse_nl(req: ParseNlRequest) -> ParseNlResponse:
+def parse_nl(req: ParseNlRequest, request: Request) -> ParseNlResponse:
+    client_ip = _extract_client_ip(request)
+    allowed, retry_after = nl_rate_limiter.check(client_ip)
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail="Rate limit exceeded for /parse/nl. Please try again shortly.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
     graph, mode = extract_graph_from_nl(req.description, graph_name=req.graph_name)
     report = SecurityGraphEngine(graph).run_audit()
     return ParseNlResponse(graph=graph, report=report, extraction_mode=mode)
