@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "aegisgraph"
+version = "0.1.0"
+description = "Neurosymbolic Attack-Path & Blast-Radius Engine for Agentic AI and MCP"
+requires-python = ">=3.11"
+dependencies = [
+    "pydantic>=2.7.0",
+    "networkx>=3.3",
+]
+
+[project.optional-dependencies]
+api = [
+    "fastapi>=0.115.0",
+    "uvicorn>=0.30.0",
+]
+dev = [
+    "pytest>=8.0.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["aegisgraph*"]
