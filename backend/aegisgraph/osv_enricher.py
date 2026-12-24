@@ -51,7 +51,24 @@ _CURATED_MCP_ADVISORIES: dict[str, list[dict[str, str]]] = {
 def extract_package_ref(command: str, args: list[str]) -> PackageRef | None:
     """Extract an npm or PyPI package name (and optional version) from an MCP server command."""
     cmd_lower = command.lower().strip()
-    filtered_args = [a for a in args if a and not a.startswith("-")]
+    if not args:
+        return None
+
+    # Skip flags and flag-values (e.g. `uvx --from pkg==1.0.0 ...`, `npx -y --package @scope/pkg`)
+    filtered_args: list[str] = []
+    i = 0
+    while i < len(args):
+        tok = args[i]
+        if tok in {"--from", "--package", "-p"} and i + 1 < len(args):
+            filtered_args.append(args[i + 1])
+            i += 2
+            continue
+        if tok.startswith("-"):
+            i += 1
+            continue
+        filtered_args.append(tok)
+        i += 1
+
     if not filtered_args:
         return None
 

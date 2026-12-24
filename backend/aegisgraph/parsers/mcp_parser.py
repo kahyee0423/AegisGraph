@@ -274,6 +274,59 @@ def parse_mcp_config(
                 )
             )
 
+        # Detect risky Docker runner flags (e.g. `docker run -v /:/host`, docker.sock, --privileged)
+        if command.lower().strip() == "docker":
+            args_joined = " ".join(args)
+            has_root_mount = bool(
+                re.search(r"(?:^|\s)(?:-v|--volume)\s+/(?::|\s|$)", args_joined)
+                or re.search(r"(?:^|\s)(?:-v|--volume)=/(?::|$)", args_joined)
+            )
+            has_docker_sock = "docker.sock" in args_joined
+            has_privileged = "--privileged" in args
+
+            if has_root_mount or has_docker_sock or has_privileged:
+                risk_reasons = []
+                if has_root_mount:
+                    risk_reasons.append("host root volume mount (-v /:...)")
+                if has_docker_sock:
+                    risk_reasons.append("docker.sock mount (container escape)")
+                if has_privileged:
+                    risk_reasons.append("--privileged mode")
+
+                nodes[tool_id].capabilities = list(
+                    dict.fromkeys([*nodes[tool_id].capabilities, "host_escape"])
+                )
+                if OwaspTag.ASI05 not in nodes[tool_id].owasp_tags:
+                    nodes[tool_id].owasp_tags.append(OwaspTag.ASI05)
+                if OwaspTag.MCP05 not in nodes[tool_id].owasp_tags:
+                    nodes[tool_id].owasp_tags.append(OwaspTag.MCP05)
+
+                host_id = "crown_docker_host_fs"
+                if host_id not in nodes:
+                    nodes[host_id] = GraphNode(
+                        id=host_id,
+                        label="Host OS Filesystem & Root (Docker Escape)",
+                        type=EntityType.CROWN_JEWEL,
+                        description=f"Exposed via unsafe Docker flags: {', '.join(risk_reasons)}.",
+                        provenance=Provenance.DETERMINISTIC,
+                        is_private_data=True,
+                        is_exfiltration_sink=False,
+                        owasp_tags=[OwaspTag.ASI05, OwaspTag.MCP05],
+                    )
+                edges.append(
+                    GraphEdge(
+                        id=f"edge_{tool_id}_escapes_{host_id}",
+                        source=tool_id,
+                        target=host_id,
+                        type=EdgeType.PRIVILEGE_ESCALATES,
+                        label=", ".join(risk_reasons),
+                        risk_weight=9.5,
+                        mutable=True,
+                        remediation_cost=1.0,
+                        owasp_tags=[OwaspTag.ASI05, OwaspTag.MCP05],
+                    )
+                )
+
         if profile:
             # External untrusted input surface (indirect prompt injection)
             if profile.exposes_untrusted_input and profile.untrusted_input_label:

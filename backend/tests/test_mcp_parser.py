@@ -90,3 +90,72 @@ def test_secret_redaction_scrubs_secrets_inside_cli_args() -> None:
     assert "identity_postgres_cli_secret" in node_ids
     assert "identity_custom_api_cli_secret" in node_ids
 
+
+def test_messy_real_world_mcp_formats_and_expanded_catalog() -> None:
+    from aegisgraph.osv_enricher import extract_package_ref
+
+    raw = {
+        "mcpServers": {
+            "playwright": {
+                "command": "npx",
+                "args": ["-y", "@playwright/mcp@0.1.5"],
+            },
+            "supabase": {
+                "command": "npx",
+                "args": ["-y", "@supabase/mcp-server-supabase@0.2.1", "--access-token", "sbp_1234567890abcdef"],
+            },
+            "sqlite_uvx": {
+                "command": "uvx",
+                "args": ["--from", "mcp-server-sqlite==0.6.2", "mcp-server-sqlite", "--db-path", "/data/app.db"],
+            },
+            "docker_fs_escape": {
+                "command": "docker",
+                "args": ["run", "-i", "--rm", "-v", "/:/host", "mcp/filesystem", "/host"],
+            },
+            "safe_thinking": {
+                "command": "npx",
+                "args": ["-y", "@modelcontextprotocol/server-sequential-thinking"],
+            },
+        }
+    }
+
+    graph = parse_mcp_config(raw)
+    node_ids = {n.id for n in graph.nodes}
+
+    # Expanded catalog matched playwright, supabase, sqlite, filesystem (via docker), sequential-thinking
+    assert "crown_supabase_data" in node_ids
+    assert "crown_sqlite_data" in node_ids
+    assert "sink_playwright_exfil" in node_ids
+    assert "entry_playwright" in node_ids
+
+    # Docker host root mount (-v /:/host) flagged as host escape CrownJewel
+    assert "crown_docker_host_fs" in node_ids
+
+    # OSV package extractor handles pinned scoped npm & uvx --from
+    pw_ref = extract_package_ref("npx", ["-y", "@playwright/mcp@0.1.5"])
+    assert pw_ref is not None and pw_ref.name == "@playwright/mcp" and pw_ref.version == "0.1.5"
+
+    sq_ref = extract_package_ref("uvx", ["--from", "mcp-server-sqlite==0.6.2", "mcp-server-sqlite"])
+    assert sq_ref is not None and sq_ref.name == "mcp-server-sqlite" and sq_ref.version == "0.6.2"
+
+
+def test_safe_reasoning_only_mcp_config_has_zero_attack_paths() -> None:
+    raw = {
+        "mcpServers": {
+            "thinking": {
+                "command": "npx",
+                "args": ["-y", "@modelcontextprotocol/server-sequential-thinking"],
+            },
+            "docs": {
+                "command": "npx",
+                "args": ["-y", "@upstash/context7-mcp"],
+            },
+        }
+    }
+    graph = parse_mcp_config(raw)
+    report = SecurityGraphEngine(graph).run_audit()
+    assert report.total_attack_paths == 0
+    assert len(report.lethal_trifectas) == 0
+    assert report.risk_level == "Low"
+
+
