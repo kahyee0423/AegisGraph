@@ -1,0 +1,36 @@
+case_id,hop_bucket,title,aegis_recall,aegis_precision,aegis_hallucinated,aegis_trifecta_ok,aegis_min_cut_ok,aegis_latency_ms
+A_1hop_01,1,1-Hop Direct Exposure #1,1.0,1.0,0,True,True,3.75
+A_1hop_02,1,1-Hop Direct Exposure #2,1.0,1.0,0,True,True,0.47
+A_1hop_03,1,1-Hop Direct Exposure #3,1.0,1.0,0,True,True,0.33
+A_1hop_04,1,1-Hop Direct Exposure #4,1.0,1.0,0,True,True,0.33
+A_1hop_05,1,1-Hop Direct Exposure #5,1.0,1.0,0,True,True,0.33
+A_1hop_06,1,1-Hop Direct Exposure #6,1.0,1.0,0,True,True,0.28
+A_2hop_01,2,2-Hop Agent-to-Asset #1,1.0,1.0,0,True,True,0.52
+A_2hop_02,2,2-Hop Agent-to-Asset #2,1.0,1.0,0,True,True,0.73
+A_2hop_03,2,2-Hop Agent-to-Asset #3,1.0,1.0,0,True,True,0.47
+A_2hop_04,2,2-Hop Agent-to-Asset #4,1.0,1.0,0,True,True,0.48
+A_2hop_05,2,2-Hop Agent-to-Asset #5,1.0,1.0,0,True,True,0.68
+A_2hop_06,2,2-Hop Agent-to-Asset #6,1.0,1.0,0,True,True,0.68
+A_2hop_07,2,2-Hop Agent-to-Asset #7,1.0,1.0,0,True,True,0.68
+A_2hop_08,2,2-Hop Agent-to-Asset #8,1.0,1.0,0,True,True,0.93
+A_3hop_01,3,3-Hop Agent-Tool-Asset #1,1.0,1.0,0,True,True,0.86
+A_3hop_02,3,3-Hop Agent-Tool-Asset #2,1.0,1.0,0,True,True,0.58
+A_3hop_03,3,3-Hop Agent-Tool-Asset #3,1.0,1.0,0,True,True,0.77
+A_3hop_04,3,3-Hop Agent-Tool-Asset #4,1.0,1.0,0,True,True,0.46
+A_3hop_05,3,3-Hop Agent-Tool-Asset #5,1.0,1.0,0,True,True,0.72
+A_3hop_06,3,3-Hop Agent-Tool-Asset #6,1.0,1.0,0,True,True,0.89
+A_3hop_07,3,3-Hop Agent-Tool-Asset #7,1.0,1.0,0,True,True,1.08
+A_3hop_08,3,3-Hop Agent-Tool-Asset #8,1.0,1.0,0,True,True,0.68
+A_4hop_01,4,4-Hop Multi-Agent Delegation #1,1.0,1.0,0,True,True,0.61
+A_4hop_02,4,4-Hop Multi-Agent Delegation #2,1.0,1.0,0,True,True,0.59
+A_4hop_03,4,4-Hop Multi-Agent Delegation #3,1.0,1.0,0,True,True,0.97
+A_4hop_04,4,4-Hop Multi-Agent Delegation #4,1.0,1.0,0,True,True,0.66
+A_4hop_05,4,4-Hop Multi-Agent Delegation #5,1.0,1.0,0,True,True,1.14
+A_4hop_06,4,4-Hop Multi-Agent Delegation #6,1.0,1.0,0,True,True,0.96
+A_4hop_07,4,4-Hop Multi-Agent Delegation #7,1.0,1.0,0,True,True,0.93
+A_4hop_08,4,4-Hop Multi-Agent Delegation #8,1.0,1.0,0,True,True,0.88
+A_safe_01,0,Hardened Safe Control #1 (hitl_gated),1.0,1.0,0,True,True,0.07
+A_safe_02,0,Hardened Safe Control #2 (revoked),1.0,1.0,0,True,True,0.06
+A_safe_03,0,Hardened Safe Control #3 (isolated),1.0,1.0,0,True,True,0.06
+A_safe_04,0,Hardened Safe Control #4 (hitl_gated),1.0,1.0,0,True,True,0.06
+A_safe_05,0,Hardened Safe Control #5 (isolated),1.0,1.0,0,True,True,0.05

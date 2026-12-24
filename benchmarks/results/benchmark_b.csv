@@ -1,0 +1,13 @@
+case_id,title,mode,node_count,edge_count,type_precision,type_recall,agent_count_ok,private_data_ok,exfil_sink_ok,trifecta_ok
+B_01,Support-to-Ops Email + Notion + Postgres + Slack,heuristic_fallback,8,7,1.0,1.0,True,True,True,True
+B_02,Coding Agent with GitHub Issues + Local Files + Outbound HTTP,heuristic_fallback,5,4,1.0,1.0,True,True,True,True
+B_03,Research Agent Scraping Web + Internal Confluence,heuristic_fallback,3,2,1.0,1.0,True,True,True,True
+B_04,Finance Agent + Billing Agent + SQL DB + Email Reply,heuristic_fallback,7,6,1.0,1.0,True,True,True,True
+B_05,DevOps Agent with Database Read Access Only,heuristic_fallback,4,3,1.0,1.0,True,True,True,True
+B_06,Sales Agent Reading Emails + Sending Webhooks,heuristic_fallback,4,3,1.0,1.0,True,True,True,True
+B_07,Three-Agent Pipeline (Triage -> Security -> Remediation),heuristic_fallback,8,7,1.0,1.0,True,True,True,True
+B_08,HR Agent Reading Internal Notion + Emailing Candidates,heuristic_fallback,5,4,1.0,1.0,True,True,True,True
+B_09,Web Scraper Summarizer (No Private Data),heuristic_fallback,4,3,1.0,1.0,True,True,True,True
+B_10,Customer PII Export Bot,heuristic_fallback,6,5,1.0,1.0,True,True,True,True
+B_11,Internal Docs QA Assistant (No Exfil),heuristic_fallback,3,2,1.0,1.0,True,True,True,True
+B_12,Secret-Handling CI Agent with GitHub Issues & HTTP,heuristic_fallback,5,4,1.0,1.0,True,True,True,True
