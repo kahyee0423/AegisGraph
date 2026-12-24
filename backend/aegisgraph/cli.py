@@ -1,0 +1,229 @@
+"""Local CLI for AegisGraph — zero-upload, CI/CD-ready MCP & Agentic security scanner."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import sys
+from pathlib import Path
+from typing import Sequence
+
+from aegisgraph.cypher import export_cypher
+from aegisgraph.engine import SecurityGraphEngine
+from aegisgraph.osv_enricher import enrich_graph_with_osv
+from aegisgraph.parsers.mcp_parser import parse_mcp_config
+from aegisgraph.presets import (
+    preset_cursor_dev_stack,
+    preset_subprocess_env_leak,
+    preset_support_ops_trifecta,
+)
+from aegisgraph.schema import AuditReport, SecurityGraph
+
+_RISK_ORDER = {"none": 99, "low": 1, "medium": 2, "high": 3, "critical": 4}
+
+_CLI_PRESETS = {
+    "support-ops-trifecta": preset_support_ops_trifecta,
+    "subprocess-env-leak": preset_subprocess_env_leak,
+    "cursor-dev-stack": preset_cursor_dev_stack,
+}
+
+
+def _ansi(text: str, code: str) -> str:
+    if not sys.stdout.isatty():
+        return text
+    return f"\033[{code}m{text}\033[0m"
+
+
+def _risk_color(level: str) -> str:
+    return {
+        "Critical": "1;31",  # bold red
+        "High": "1;33",  # bold yellow
+        "Medium": "33",  # yellow
+        "Low": "1;32",  # bold green
+    }.get(level, "0")
+
+
+def _print_report(
+    graph: SecurityGraph,
+    report: AuditReport,
+    osv_cves: dict[str, list[str]],
+) -> None:
+    level_styled = _ansi(f"{report.global_risk_score}/100 ({report.risk_level})", _risk_color(report.risk_level))
+    print("")
+    print(_ansi("AegisGraph Security Audit", "1;36"))
+    print(f"Target:        {graph.name}")
+    print(f"Risk Score:    {level_styled}")
+    print(f"Attack Paths:  {report.total_attack_paths} (hops: {report.shortest_hop_depth or 0}-{report.longest_hop_depth or 0})")
+    print(f"Latency:       {report.computation_ms:.2f} ms (deterministic NetworkX)")
+
+    if report.lethal_trifectas:
+        print("")
+        print(_ansi(f"[!] LETHAL TRIFECTA DETECTED ({len(report.lethal_trifectas)})", "1;31"))
+        for tf in report.lethal_trifectas:
+            print(f"    - {tf.summary}")
+
+    if osv_cves:
+        print("")
+        print(_ansi("[!] CVE / ADVISORY FINDINGS (OSV + MCP Intelligence)", "1;33"))
+        for node_id, cves in osv_cves.items():
+            print(f"    - {node_id}: {', '.join(cves)}")
+
+    if report.chokepoints:
+        print("")
+        print(_ansi("[+] OPTIMAL CHOKEPOINT FIX (Weighted Min-Cut)", "1;32"))
+        top = report.chokepoints[0]
+        print(f"    - {top.remediation_action}")
+
+    if report.attack_paths:
+        print("")
+        print(_ansi("Top Attack Paths:", "1"))
+        for idx, path in enumerate(report.attack_paths[:5], start=1):
+            chain = " -> ".join(path.path_nodes)
+            print(f"    {idx}. [{path.hop_count} hops | risk {path.risk_score}] {chain}")
+
+    if report.owasp_summary:
+        tags = ", ".join(k.split(":")[0] for k in report.owasp_summary.keys())
+        print("")
+        print(f"OWASP Mapping: {tags}")
+    print("")
+
+
+def _should_fail(risk_level: str, fail_on: str) -> bool:
+    if fail_on == "none":
+        return False
+    return _RISK_ORDER.get(risk_level.lower(), 0) >= _RISK_ORDER.get(fail_on.lower(), 4)
+
+
+def _load_graph_from_file(path: Path, max_hops: int) -> SecurityGraph:
+    raw_text = path.read_text(encoding="utf-8")
+    data = json.loads(raw_text)
+
+    if isinstance(data, dict) and "mcpServers" in data:
+        graph = parse_mcp_config(data, graph_name=f"MCP Audit: {path.name}")
+    elif isinstance(data, dict) and "nodes" in data and "edges" in data:
+        graph = SecurityGraph.model_validate(data)
+    else:
+        raise ValueError(
+            "Unsupported JSON format: expected an mcp.json ('mcpServers') or AegisGraph SecurityGraph."
+        )
+
+    graph.max_hops = max_hops
+    return graph
+
+
+def _run_scan(args: argparse.Namespace) -> int:
+    target = Path(args.path)
+    if not target.exists():
+        print(f"Error: file not found: {target}", file=sys.stderr)
+        return 2
+
+    try:
+        graph = _load_graph_from_file(target, max_hops=args.max_hops)
+    except Exception as exc:
+        print(f"Error parsing {target}: {exc}", file=sys.stderr)
+        return 2
+
+    osv_cves: dict[str, list[str]] = {}
+    if not args.no_osv:
+        graph, osv_cves = asyncio.run(enrich_graph_with_osv(graph, enable_live_osv=True))
+
+    report = SecurityGraphEngine(graph).run_audit()
+    _print_report(graph, report, osv_cves)
+
+    if args.export_cypher:
+        out_path = Path(args.export_cypher)
+        out_path.write_text(export_cypher(graph), encoding="utf-8")
+        print(f"Exported Neo4j Cypher to {out_path}")
+
+    if args.export_json:
+        out_path = Path(args.export_json)
+        payload = {
+            "graph": graph.model_dump(mode="json"),
+            "report": report.model_dump(mode="json"),
+            "osv_cves": osv_cves,
+        }
+        out_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        print(f"Exported JSON report to {out_path}")
+
+    return 1 if _should_fail(report.risk_level, args.fail_on) else 0
+
+
+def _run_preset(args: argparse.Namespace) -> int:
+    if args.name == "list" or args.name not in _CLI_PRESETS:
+        print("Available presets:")
+        for pid in _CLI_PRESETS:
+            print(f"  - {pid}")
+        return 0 if args.name == "list" else 2
+
+    graph = _CLI_PRESETS[args.name]()
+    report = SecurityGraphEngine(graph).run_audit()
+    _print_report(graph, report, {})
+    return 1 if _should_fail(report.risk_level, args.fail_on) else 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="aegisgraph",
+        description="AegisGraph — Local Neurosymbolic Attack-Path & Blast-Radius Scanner for MCP & Agentic AI",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    scan_p = sub.add_parser(
+        "scan",
+        help="Scan a local .cursor/mcp.json, claude_desktop_config.json, or SecurityGraph JSON",
+    )
+    scan_p.add_argument("path", help="Path to mcp.json or SecurityGraph JSON file")
+    scan_p.add_argument(
+        "--no-osv",
+        action="store_true",
+        help="Disable live OSV.dev CVE lookups (100%% offline scan)",
+    )
+    scan_p.add_argument(
+        "--fail-on",
+        choices=["none", "low", "medium", "high", "critical"],
+        default="critical",
+        help="Exit with code 1 if risk level meets or exceeds threshold (default: critical)",
+    )
+    scan_p.add_argument(
+        "--max-hops",
+        type=int,
+        default=5,
+        help="Maximum attack-path hop depth (default: 5)",
+    )
+    scan_p.add_argument(
+        "--export-cypher",
+        metavar="FILE",
+        help="Write Neo4j Cypher MERGE statements to FILE",
+    )
+    scan_p.add_argument(
+        "--export-json",
+        metavar="FILE",
+        help="Write redacted graph and full AuditReport JSON to FILE",
+    )
+    scan_p.set_defaults(func=_run_scan)
+
+    preset_p = sub.add_parser(
+        "preset",
+        help="Run a built-in demo preset (use 'list' to see available presets)",
+    )
+    preset_p.add_argument("name", help="Preset ID or 'list'")
+    preset_p.add_argument(
+        "--fail-on",
+        choices=["none", "low", "medium", "high", "critical"],
+        default="none",
+        help="Exit with code 1 if risk level meets or exceeds threshold (default: none)",
+    )
+    preset_p.set_defaults(func=_run_preset)
+
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    return int(args.func(args))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
