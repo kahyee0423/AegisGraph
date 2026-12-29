@@ -103,7 +103,7 @@ def _load_graph_from_file(path: Path, max_hops: int) -> SecurityGraph:
     raw_text = path.read_text(encoding="utf-8")
     data = json.loads(raw_text)
 
-    if isinstance(data, dict) and "mcpServers" in data:
+    if isinstance(data, dict) and ("mcpServers" in data or "servers" in data):
         graph = parse_mcp_config(data, graph_name=f"MCP Audit: {path.name}")
     elif isinstance(data, dict) and "nodes" in data and "edges" in data:
         graph = SecurityGraph.model_validate(data)

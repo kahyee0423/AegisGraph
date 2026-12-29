@@ -95,7 +95,7 @@ def scrub_arg_string(value: str) -> tuple[str, bool]:
 # scrub secrets in both env and CLI args before building the graph
 def redact_mcp_config(raw_config: dict[str, Any]) -> dict[str, Any]:
     sanitized = copy.deepcopy(raw_config)
-    servers = sanitized.get("mcpServers", {})
+    servers = sanitized.get("mcpServers") or sanitized.get("servers") or {}
     if isinstance(servers, dict):
         for cfg in servers.values():
             if not isinstance(cfg, dict):
@@ -135,9 +135,9 @@ def parse_mcp_config(
     host_agent_label: str = "AI Host Agent (Cursor / Claude Desktop)",
 ) -> SecurityGraph:
     safe_config = redact_mcp_config(raw_config)
-    mcp_servers = safe_config.get("mcpServers", {})
+    mcp_servers = safe_config.get("mcpServers") if "mcpServers" in safe_config else safe_config.get("servers", {})
     if not isinstance(mcp_servers, dict):
-        raise ValueError("Invalid MCP config: 'mcpServers' must be a JSON object.")
+        raise ValueError("Invalid MCP config: 'mcpServers' (or VS Code 'servers') must be a JSON object.")
 
     nodes: dict[str, GraphNode] = {}
     edges: list[GraphEdge] = []

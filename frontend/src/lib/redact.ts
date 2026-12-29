@@ -58,7 +58,7 @@ export function redactMcpConfigClientSide(
   const cloned = JSON.parse(JSON.stringify(rawConfig)) as Record<string, unknown>;
   let redactedCount = 0;
 
-  const servers = cloned.mcpServers;
+  const servers = cloned.mcpServers ?? cloned.servers;
   if (servers && typeof servers === "object" && !Array.isArray(servers)) {
     for (const serverCfg of Object.values(servers as Record<string, unknown>)) {
       if (
