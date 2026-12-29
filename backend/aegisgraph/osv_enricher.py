@@ -25,6 +25,18 @@ class PackageRef:
 
 # fallback advisories when OSV is unreachable or package version is unpinned
 _CURATED_MCP_ADVISORIES: dict[str, list[dict[str, str]]] = {
+    "mcp-remote": [
+        {
+            "id": "CVE-2025-6514",
+            "summary": "mcp-remote OS command injection via malicious OAuth authorization_endpoint.",
+        }
+    ],
+    "inspector": [
+        {
+            "id": "CVE-2025-49596",
+            "summary": "MCP Inspector unauthenticated proxy RCE via cross-origin request.",
+        }
+    ],
     "atlassian": [
         {
             "id": "CVE-2026-27825",
