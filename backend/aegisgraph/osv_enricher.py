@@ -1,35 +1,29 @@
-"""Live OSV.dev CVE enrichment + curated 2025-2026 MCP advisory intelligence."""
-
 from __future__ import annotations
-
 import re
 import time
 from dataclasses import dataclass
-
 import httpx
-
 from aegisgraph.schema import EntityType, OwaspTag, SecurityGraph
 
 _OSV_BATCH_URL = "https://api.osv.dev/v1/querybatch"
-_OSV_CACHE_TTL_SECONDS = 6 * 3600  # 6 hours
+# 6h in-memory TTL cache: (ecosystem, name, version) -> (expires_at, cve_ids)
+_OSV_CACHE_TTL_SECONDS = 6 * 3600
 
-# In-memory TTL cache: (ecosystem, name, version) -> (expires_monotonic, cve_ids)
 _osv_cache: dict[tuple[str, str, str], tuple[float, list[str]]] = {}
 
 
 def clear_osv_cache() -> None:
-    """Clear the in-memory OSV CVE cache (useful for tests)."""
     _osv_cache.clear()
 
 
 @dataclass(frozen=True)
 class PackageRef:
-    ecosystem: str  # "npm" or "PyPI"
+    ecosystem: str
     name: str
     version: str | None = None
 
 
-# Curated 2025-2026 MCP & AI Agent advisories for offline/unpinned fallback
+# fallback advisories when OSV is unreachable or package version is unpinned
 _CURATED_MCP_ADVISORIES: dict[str, list[dict[str, str]]] = {
     "atlassian": [
         {
@@ -59,12 +53,10 @@ _CURATED_MCP_ADVISORIES: dict[str, list[dict[str, str]]] = {
 
 
 def extract_package_ref(command: str, args: list[str]) -> PackageRef | None:
-    """Extract an npm or PyPI package name (and optional version) from an MCP server command."""
     cmd_lower = command.lower().strip()
     if not args:
         return None
 
-    # Skip flags and flag-values (e.g. `uvx --from pkg==1.0.0 ...`, `npx -y --package @scope/pkg`)
     filtered_args: list[str] = []
     i = 0
     while i < len(args):
@@ -85,7 +77,6 @@ def extract_package_ref(command: str, args: list[str]) -> PackageRef | None:
     candidate = filtered_args[0]
 
     if cmd_lower in {"npx", "npm", "pnpx", "bunx"}:
-        # Handle scoped npm packages: @scope/pkg@1.2.3
         if candidate.startswith("@"):
             m = re.match(r"^(@[^/]+/[^@]+)(?:@(.+))?$", candidate)
             if m:
@@ -96,7 +87,6 @@ def extract_package_ref(command: str, args: list[str]) -> PackageRef | None:
                 return PackageRef(ecosystem="npm", name=m.group(1), version=m.group(2))
 
     if cmd_lower in {"uvx", "pipx", "python", "python3"}:
-        # Handle python -m pkg or uvx pkg==1.0.0
         target = filtered_args[1] if (cmd_lower.startswith("python") and len(filtered_args) > 1 and "-m" in args) else candidate
         m = re.match(r"^([A-Za-z0-9_.-]+)(?:==([A-Za-z0-9_.-]+))?$", target)
         if m:
@@ -110,7 +100,6 @@ async def query_osv_batch(
     timeout_seconds: float = 4.0,
     ttl_seconds: float = _OSV_CACHE_TTL_SECONDS,
 ) -> dict[str, list[str]]:
-    """Query OSV.dev batch API with 6-hour in-memory TTL caching and graceful timeout fallback."""
     if not packages:
         return {}
 
@@ -145,7 +134,6 @@ async def query_osv_batch(
             resp.raise_for_status()
             payload = resp.json()
     except Exception:
-        # Network unavailable or timeout — fail gracefully without breaking deterministic audit
         return results
 
     expires_at = time.monotonic() + ttl_seconds
@@ -162,10 +150,6 @@ async def query_osv_batch(
 async def enrich_graph_with_osv(
     graph: SecurityGraph, *, enable_live_osv: bool = True
 ) -> tuple[SecurityGraph, dict[str, list[str]]]:
-    """
-    Enrich Tool nodes in a SecurityGraph with live OSV.dev CVEs and curated MCP advisories.
-    Returns (enriched_graph, mapping of node_id -> discovered_cve_ids).
-    """
     enriched = graph.model_copy(deep=True)
     node_pkg_map: dict[str, PackageRef] = {}
 
@@ -190,12 +174,10 @@ async def enrich_graph_with_osv(
 
         found_cves: list[str] = list(node.cves)
 
-        # 1. Live OSV hits
         pkg = node_pkg_map.get(node.id)
         if pkg and pkg.name in osv_hits:
             found_cves.extend(osv_hits[pkg.name])
 
-        # 2. Curated MCP advisory intelligence
         haystack = f"{node.id} {node.label} {node.metadata.get('server_name', '')}".lower()
         for token, advisories in _CURATED_MCP_ADVISORIES.items():
             if token in haystack:

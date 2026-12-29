@@ -92,7 +92,7 @@ export function LeftPanel({
 
   return (
     <aside className="w-64 shrink-0 h-full border-r border-slate-800/80 bg-[#0a0f1d] flex flex-col">
-      {/* Brand */}
+
       <div className="px-4 py-3.5 border-b border-slate-800/80 flex items-center gap-2">
         <Shield className="w-4 h-4 text-rose-400" />
         <span className="text-sm font-semibold text-slate-100 tracking-tight">
@@ -100,7 +100,6 @@ export function LeftPanel({
         </span>
       </div>
 
-      {/* Tabs */}
       <div className="grid grid-cols-3 gap-1 p-2 border-b border-slate-800/60">
         {(["presets", "mcp", "nl"] as const).map((t) => (
           <button
@@ -117,7 +116,6 @@ export function LeftPanel({
         ))}
       </div>
 
-      {/* Body */}
       <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
         {tab === "presets" && (
           <div className="space-y-2">

@@ -84,9 +84,10 @@ export interface BlastRadiusResult {
 export interface ChokepointRecommendation {
   edge_ids: string[];
   edge_labels: string[];
+  node_ids?: string[];
   paths_eliminated: number;
   paths_eliminated_pct: number;
-  strategy: "weighted_min_cut" | "single_edge_impact";
+  strategy: "weighted_min_cut" | "node_cut" | "single_edge_impact";
   remediation_action: string;
 }
 

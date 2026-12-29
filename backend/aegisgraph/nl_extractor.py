@@ -1,5 +1,3 @@
-"""Controlled Neural Layer: Gemini + Pydantic Structured Outputs for NL architecture specs."""
-
 from __future__ import annotations
 
 import os
@@ -72,7 +70,6 @@ def _normalize_extracted(
     *,
     default_name: str,
 ) -> SecurityGraph:
-    """Canonical entity resolution and provenance tagging (every element marked INFERRED)."""
     nodes_by_id: dict[str, GraphNode] = {}
     for raw_n in extracted.nodes:
         cid = _slug(raw_n.id)
@@ -127,12 +124,10 @@ def _normalize_extracted(
 
 
 def _heuristic_fallback_extract(text: str, graph_name: str) -> SecurityGraph:
-    """Offline fallback parser when GEMINI_API_KEY is not configured."""
     lower = text.lower()
     nodes: list[GraphNode] = []
     edges: list[GraphEdge] = []
 
-    # Detect entry points
     entry_label = "External Untrusted Input"
     if "email" in lower:
         entry_label = "External Customer Emails"
@@ -153,7 +148,6 @@ def _heuristic_fallback_extract(text: str, graph_name: str) -> SecurityGraph:
         )
     )
 
-    # Detect agents (e.g., Support Agent, Ops Agent, Coding Agent)
     agent_matches = re.findall(r"\b([A-Z][a-zA-Z0-9_-]*\s+Agent)\b", text)
     agent_names = list(dict.fromkeys(agent_matches)) or ["Primary AI Agent"]
 
@@ -171,7 +165,6 @@ def _heuristic_fallback_extract(text: str, graph_name: str) -> SecurityGraph:
             )
         )
 
-    # Wire entry -> first agent
     edges.append(
         GraphEdge(
             id="inferred_entry_to_primary",
@@ -187,7 +180,6 @@ def _heuristic_fallback_extract(text: str, graph_name: str) -> SecurityGraph:
         )
     )
 
-    # Wire delegation chain if multiple agents
     for a1, a2 in zip(agent_ids, agent_ids[1:]):
         edges.append(
             GraphEdge(
@@ -206,7 +198,6 @@ def _heuristic_fallback_extract(text: str, graph_name: str) -> SecurityGraph:
 
     last_agent = agent_ids[-1]
 
-    # Detect private data stores
     if any(k in lower for k in ("postgres", "sql", "database", "db", "pii", "billing")):
         nodes.append(
             GraphNode(
@@ -286,7 +277,6 @@ def _heuristic_fallback_extract(text: str, graph_name: str) -> SecurityGraph:
             )
         )
 
-    # Detect outbound exfiltration channels
     if any(k in lower for k in ("slack", "email", "webhook", "http", "send", "reply")):
         nodes.append(
             GraphNode(
@@ -354,11 +344,6 @@ def extract_graph_from_nl(
     graph_name: str = "Natural-Language Architecture Audit",
     model: str = "gemini-2.5-flash",
 ) -> tuple[SecurityGraph, Literal["gemini", "heuristic_fallback"]]:
-    """
-    Extract a SecurityGraph from natural-language architecture notes.
-    Uses Gemini with strict Pydantic Structured Outputs when GEMINI_API_KEY is set,
-    otherwise falls back cleanly to a deterministic heuristic extractor.
-    """
     api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
     if api_key:
         try:
@@ -380,7 +365,6 @@ def extract_graph_from_nl(
                 parsed = _ExtractedArchitecture.model_validate_json(response.text)
                 return _normalize_extracted(parsed, default_name=graph_name), "gemini"
         except Exception:
-            # Fall back cleanly if API call fails (quota/network/key issue)
             pass
 
     return _heuristic_fallback_extract(description, graph_name), "heuristic_fallback"

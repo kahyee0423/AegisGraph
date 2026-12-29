@@ -1,5 +1,3 @@
-"""FastAPI server for AegisGraph — Neurosymbolic Attack-Path & Blast-Radius Engine."""
-
 from __future__ import annotations
 
 import os
@@ -29,8 +27,8 @@ from aegisgraph.schema import (
 )
 
 
+# explicit CORS allowlist (never '*')
 def _get_allowed_origins() -> list[str]:
-    """Build explicit CORS allowlist (never wildcard '*') from ALLOWED_ORIGINS + local dev."""
     origins = ["http://localhost:3000", "http://127.0.0.1:3000"]
     extra = os.getenv("ALLOWED_ORIGINS", "")
     for item in extra.split(","):
@@ -41,7 +39,6 @@ def _get_allowed_origins() -> list[str]:
 
 
 class _SlidingWindowRateLimiter:
-    """Lightweight per-IP sliding-window rate limiter to protect LLM quota."""
 
     def __init__(self, max_requests: int = 10, window_seconds: int = 60) -> None:
         self.max_requests = max_requests
@@ -66,6 +63,7 @@ class _SlidingWindowRateLimiter:
         self._hits.clear()
 
 
+# per-IP sliding window to protect GEMINI_API_KEY quota on /parse/nl
 nl_rate_limiter = _SlidingWindowRateLimiter(
     max_requests=int(os.getenv("AEGIS_NL_RATE_LIMIT_MAX", "10")),
     window_seconds=int(os.getenv("AEGIS_NL_RATE_LIMIT_WINDOW_SECONDS", "60")),

@@ -1,5 +1,3 @@
-"""Neo4j Cypher exporter for enterprise interoperability."""
-
 from __future__ import annotations
 
 import json
@@ -22,7 +20,6 @@ def _cypher_str(value: str) -> str:
 
 
 def export_cypher(graph: SecurityGraph) -> str:
-    """Export a SecurityGraph to idempotent Neo4j Cypher MERGE statements."""
     lines: list[str] = [
         f"// AegisGraph Cypher Export: {graph.name}",
         "// Paste into Neo4j Browser or cypher-shell to materialize this attack graph.",

@@ -1,5 +1,3 @@
-"""Symbolic Deterministic Graph Security Engine (NetworkX, zero LLM calls)."""
-
 from __future__ import annotations
 
 import time
@@ -29,7 +27,6 @@ _IMMUTABLE_CAPACITY = 1_000_000.0
 
 
 class SecurityGraphEngine:
-    """Deterministic multi-hop attack-path, blast-radius, and min-cut engine."""
 
     def __init__(self, graph: SecurityGraph) -> None:
         self.graph = graph
@@ -56,7 +53,7 @@ class SecurityGraphEngine:
             pair = (edge.source, edge.target)
             self._active_edges_by_pair[pair].append(edge)
 
-            # For shortest-path prioritization, higher risk_weight = lower traversal cost.
+            # invert risk_weight so higher-risk edges have lower shortest-path cost
             traversal_cost = max(0.1, 11.0 - edge.risk_weight)
             if g.has_edge(edge.source, edge.target):
                 existing_cost = g[edge.source][edge.target]["traversal_cost"]
@@ -83,19 +80,30 @@ class SecurityGraphEngine:
         return [
             n
             for n in self.graph.nodes
-            if n.type == EntityType.CROWN_JEWEL
-            or n.is_private_data
-            or n.is_exfiltration_sink
+            if (
+                (n.type == EntityType.CROWN_JEWEL or n.is_private_data)
+                and n.data_classification != "public"
+            )
+            or (n.is_exfiltration_sink and n.scope_constraint != "internal_domain_only")
         ]
 
     def _private_data_nodes(self) -> set[str]:
-        return {n.id for n in self.graph.nodes if n.is_private_data}
+        return {
+            n.id
+            for n in self.graph.nodes
+            if n.is_private_data and n.data_classification != "public"
+        }
 
     def _exfil_sink_nodes(self) -> set[str]:
-        return {n.id for n in self.graph.nodes if n.is_exfiltration_sink}
+        return {
+            n.id
+            for n in self.graph.nodes
+            if n.is_exfiltration_sink and n.scope_constraint != "internal_domain_only"
+        }
 
-    def enumerate_attack_paths(self, max_hops: int | None = None) -> list[AttackPath]:
-        """Find all simple attack paths from untrusted entry points to sensitive targets."""
+    def enumerate_attack_paths(
+        self, max_hops: int | None = None, max_paths: int = 200
+    ) -> list[AttackPath]:
         cutoff = max_hops if max_hops is not None else self.graph.max_hops
         entries = self._entry_nodes()
         targets = self._target_nodes()
@@ -103,6 +111,8 @@ class SecurityGraphEngine:
         paths: list[AttackPath] = []
         for entry in entries:
             for target in targets:
+                if len(paths) >= max_paths:
+                    break
                 if entry.id == target.id:
                     continue
                 if entry.id not in self._nx or target.id not in self._nx:
@@ -110,6 +120,8 @@ class SecurityGraphEngine:
                 for node_seq in nx.all_simple_paths(
                     self._nx, source=entry.id, target=target.id, cutoff=cutoff
                 ):
+                    if len(paths) >= max_paths:
+                        break
                     edge_ids: list[str] = []
                     edge_weights: list[float] = []
                     owasp_tags: list[OwaspTag] = []
@@ -134,7 +146,6 @@ class SecurityGraphEngine:
 
                     hop_count = len(node_seq) - 1
                     avg_edge_risk = sum(edge_weights) / max(1, len(edge_weights))
-                    # Shorter paths with higher edge risk and known CVEs score higher.
                     hop_factor = max(0.55, 1.0 - 0.08 * (hop_count - 1))
                     raw_score = (avg_edge_risk * 9.0 * hop_factor) + cve_bonus
                     risk_score = round(min(100.0, raw_score), 1)
@@ -159,11 +170,6 @@ class SecurityGraphEngine:
     def detect_lethal_trifectas(
         self, max_hops: int | None = None
     ) -> list[LethalTrifectaFinding]:
-        """
-        Detect branching and linear Lethal Trifectas:
-        Any Agent reachable from an untrusted EntryPoint that can simultaneously
-        reach both private data AND an external exfiltration sink.
-        """
         cutoff = max_hops if max_hops is not None else self.graph.max_hops
         entry_ids = {n.id for n in self._entry_nodes()}
         private_ids = self._private_data_nodes()
@@ -181,7 +187,6 @@ class SecurityGraphEngine:
             if node.id not in self._nx:
                 continue
 
-            # Upstream reachability: which untrusted entries can reach this agent?
             upstream_dists = nx.single_source_shortest_path_length(
                 reversed_g, node.id, cutoff=cutoff
             )
@@ -191,7 +196,6 @@ class SecurityGraphEngine:
             if not reaching_entries:
                 continue
 
-            # Downstream reachability: can this agent reach private data AND exfil sinks?
             downstream_dists = nx.single_source_shortest_path_length(
                 self._nx, node.id, cutoff=cutoff
             )
@@ -225,7 +229,6 @@ class SecurityGraphEngine:
     def simulate_blast_radius(
         self, compromised_node_id: str, max_hops: int = 3
     ) -> BlastRadiusResult:
-        """Click-to-simulate blast radius via directed BFS from a compromised node."""
         if compromised_node_id not in self._nodes_by_id:
             raise ValueError(f"Unknown node ID: '{compromised_node_id}'")
 
@@ -271,12 +274,6 @@ class SecurityGraphEngine:
     def find_optimal_chokepoints(
         self, attack_paths: list[AttackPath] | None = None
     ) -> list[ChokepointRecommendation]:
-        """
-        Compute both:
-        1. Weighted Super-Source / Super-Sink Minimum Edge Cut (respecting edge mutability)
-           to find the minimum-cost set of remediations that breaks 100% of attack paths.
-        2. Single-Edge Highest-ROI Chokepoints ranked by % of attack paths eliminated.
-        """
         paths = (
             attack_paths
             if attack_paths is not None
@@ -287,7 +284,7 @@ class SecurityGraphEngine:
 
         recommendations: list[ChokepointRecommendation] = []
 
-        # 1. Weighted Super-Source / Super-Sink Min-Cut
+        # super-source / super-sink min-cut; immutable ingress gets infinite capacity
         flow_g = nx.DiGraph()
         for node in self.graph.nodes:
             flow_g.add_node(node.id)
@@ -298,7 +295,6 @@ class SecurityGraphEngine:
             flow_g.add_edge(target.id, _SUPER_SINK, capacity=_IMMUTABLE_CAPACITY)
 
         for (u, v), active_edges in self._active_edges_by_pair.items():
-            # Sum remediation costs if parallel active edges exist between (u, v).
             if any(not e.mutable for e in active_edges):
                 cap = _IMMUTABLE_CAPACITY
             else:
@@ -339,7 +335,62 @@ class SecurityGraphEngine:
                         )
                     )
 
-        # 2. Single-Edge Highest-ROI Chokepoints
+        # vertex-splitting node-cut (v_in -> v_out) to find replaceable Tools/Agents
+        split_g = nx.DiGraph()
+        for node in self.graph.nodes:
+            v_in, v_out = f"{node.id}__in", f"{node.id}__out"
+            cap = (
+                node.replace_cost
+                if node.type in {EntityType.TOOL, EntityType.AGENT}
+                else _IMMUTABLE_CAPACITY
+            )
+            split_g.add_edge(v_in, v_out, capacity=cap)
+
+        for entry in self._entry_nodes():
+            split_g.add_edge(_SUPER_SOURCE, f"{entry.id}__in", capacity=_IMMUTABLE_CAPACITY)
+        for target in self._target_nodes():
+            split_g.add_edge(f"{target.id}__out", _SUPER_SINK, capacity=_IMMUTABLE_CAPACITY)
+
+        for (u, v) in self._active_edges_by_pair:
+            split_g.add_edge(f"{u}__out", f"{v}__in", capacity=_IMMUTABLE_CAPACITY)
+
+        if _SUPER_SOURCE in split_g and _SUPER_SINK in split_g:
+            ncut_val, (n_reach, n_unreach) = nx.minimum_cut(
+                split_g, _SUPER_SOURCE, _SUPER_SINK
+            )
+            if 0 < ncut_val < _IMMUTABLE_CAPACITY:
+                cut_nodes: list[GraphNode] = []
+                for node in self.graph.nodes:
+                    if (
+                        f"{node.id}__in" in n_reach
+                        and f"{node.id}__out" in n_unreach
+                        and node.type in {EntityType.TOOL, EntityType.AGENT}
+                    ):
+                        cut_nodes.append(node)
+                if cut_nodes:
+                    # map cut nodes to their mutable outgoing/incoming edges for 1-click What-If
+                    affected_edges = [
+                        e
+                        for e in self.graph.edges
+                        if e.is_active_for_autonomous_attack
+                        and e.mutable
+                        and (e.source in {n.id for n in cut_nodes} or e.target in {n.id for n in cut_nodes})
+                    ]
+                    node_names = ", ".join(f"`{n.label}`" for n in cut_nodes)
+                    recommendations.append(
+                        ChokepointRecommendation(
+                            edge_ids=[e.id for e in affected_edges],
+                            edge_labels=[self._format_edge_label(e) for e in affected_edges],
+                            node_ids=[n.id for n in cut_nodes],
+                            paths_eliminated=len(paths),
+                            paths_eliminated_pct=100.0,
+                            strategy="node_cut",
+                            remediation_action=(
+                                f"Disable or sandbox {node_names} (node-cut isolates 100% of attack paths)."
+                            ),
+                        )
+                    )
+
         edge_path_counts: Counter[str] = Counter()
         for path in paths:
             for eid in set(path.path_edges):
@@ -376,7 +427,6 @@ class SecurityGraphEngine:
         return f"`{src_name} -> {tgt_name}` ({edge.type.value})"
 
     def compute_betweenness(self, top_k: int = 5) -> list[tuple[str, float]]:
-        """Rank nodes by directed betweenness centrality to identify key pivot points."""
         if len(self._nx.nodes) < 3:
             return []
         centrality = nx.betweenness_centrality(self._nx, normalized=True)
@@ -392,7 +442,6 @@ class SecurityGraphEngine:
         trifectas: list[LethalTrifectaFinding],
     ) -> tuple[int, str]:
         if not attack_paths and not trifectas:
-            # Residual baseline risk if known CVEs exist on unreachable tools
             cve_count = sum(len(n.cves) for n in self.graph.nodes)
             score = min(25, cve_count * 8)
         else:
@@ -400,7 +449,6 @@ class SecurityGraphEngine:
             path_volume_bonus = min(15.0, len(attack_paths) * 2.5)
             trifecta_bonus = min(28.0, len(trifectas) * 22.0)
             raw = max_path_risk * 0.78 + path_volume_bonus + trifecta_bonus
-            # A confirmed Lethal Trifecta is always at least Critical (82+)
             if trifectas:
                 raw = max(raw, 82.0)
             score = int(round(min(100.0, raw)))
@@ -416,7 +464,6 @@ class SecurityGraphEngine:
         return score, level
 
     def run_audit(self) -> AuditReport:
-        """Execute a complete deterministic security audit and return an AuditReport."""
         start = time.perf_counter()
 
         violations = validate_graph_invariants(self.graph)
@@ -444,7 +491,7 @@ class SecurityGraphEngine:
         return AuditReport(
             graph_name=self.graph.name,
             global_risk_score=global_score,
-            risk_level=risk_level,  # type: ignore[arg-type]
+            risk_level=risk_level,
             total_attack_paths=len(attack_paths),
             shortest_hop_depth=min(hop_depths) if hop_depths else None,
             longest_hop_depth=max(hop_depths) if hop_depths else None,
@@ -461,7 +508,6 @@ class SecurityGraphEngine:
     def apply_what_if(
         self, actions: list[WhatIfAction]
     ) -> tuple[SecurityGraph, AuditReport]:
-        """Non-destructively apply What-If edge toggles and recompute the full audit."""
         cloned = self.graph.model_copy(deep=True)
         edges_by_id = {e.id: e for e in cloned.edges}
 

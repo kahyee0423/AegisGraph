@@ -1,5 +1,3 @@
-"""Local CLI for AegisGraph — zero-upload, CI/CD-ready MCP & Agentic security scanner."""
-
 from __future__ import annotations
 
 import argparse
@@ -12,6 +10,7 @@ from typing import Sequence
 from aegisgraph.cypher import export_cypher
 from aegisgraph.engine import SecurityGraphEngine
 from aegisgraph.osv_enricher import enrich_graph_with_osv
+from aegisgraph.parsers.code_scanner import scan_python_code
 from aegisgraph.parsers.mcp_parser import parse_mcp_config
 from aegisgraph.presets import (
     preset_cursor_dev_stack,
@@ -37,10 +36,10 @@ def _ansi(text: str, code: str) -> str:
 
 def _risk_color(level: str) -> str:
     return {
-        "Critical": "1;31",  # bold red
-        "High": "1;33",  # bold yellow
-        "Medium": "33",  # yellow
-        "Low": "1;32",  # bold green
+        "Critical": "1;31",
+        "High": "1;33",
+        "Medium": "33",
+        "Low": "1;32",
     }.get(level, "0")
 
 
@@ -96,6 +95,11 @@ def _should_fail(risk_level: str, fail_on: str) -> bool:
 
 
 def _load_graph_from_file(path: Path, max_hops: int) -> SecurityGraph:
+    if path.is_dir() or path.suffix == ".py":
+        graph = scan_python_code(path)
+        graph.max_hops = max_hops
+        return graph
+
     raw_text = path.read_text(encoding="utf-8")
     data = json.loads(raw_text)
 

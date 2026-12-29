@@ -1,12 +1,9 @@
-"""Deterministic Graph Invariant Validator (pure Python, zero LLM calls)."""
-
 from __future__ import annotations
 
 from aegisgraph.schema import EntityType, InvariantViolation, Provenance, SecurityGraph
 
 
 def validate_graph_invariants(graph: SecurityGraph) -> list[InvariantViolation]:
-    """Validate structural integrity, provenance hygiene, and DoS bounds."""
     violations: list[InvariantViolation] = []
 
     seen_node_ids: set[str] = set()

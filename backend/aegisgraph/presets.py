@@ -1,5 +1,3 @@
-"""Built-in 1-click demo presets for AegisGraph."""
-
 from __future__ import annotations
 
 from aegisgraph.parsers.mcp_parser import parse_mcp_config
@@ -15,11 +13,6 @@ from aegisgraph.schema import (
 
 
 def preset_support_ops_trifecta() -> SecurityGraph:
-    """
-    Multi-Agent Delegation & Branching Lethal Trifecta:
-    External Malicious Email -> Support Agent -> delegates to Ops Agent -> SQL MCP -> Customer PII
-                                              -> Outbound Email/Slack Tool -> External Exfil Sink
-    """
     nodes = [
         GraphNode(
             id="entry_ext_email",
@@ -86,7 +79,7 @@ def preset_support_ops_trifecta() -> SecurityGraph:
             type=EdgeType.INGESTS,
             label="reads inbound email",
             risk_weight=8.0,
-            mutable=False,  # Cannot stop external customers from emailing support
+            mutable=False,
             owasp_tags=[OwaspTag.ASI01],
         ),
         GraphEdge(
@@ -171,11 +164,6 @@ def preset_support_ops_trifecta() -> SecurityGraph:
 
 
 def preset_subprocess_env_leak() -> SecurityGraph:
-    """
-    Article 1 Easter-Egg Preset:
-    Subprocess code-execution tool inheriting host `.env` secrets and leaking them
-    via outbound HTTP.
-    """
     nodes = [
         GraphNode(
             id="entry_user_sim",
@@ -273,7 +261,6 @@ def preset_subprocess_env_leak() -> SecurityGraph:
 
 
 def preset_cursor_dev_stack() -> SecurityGraph:
-    """Realistic developer .cursor/mcp.json parsed deterministically."""
     sample_mcp_json = {
         "mcpServers": {
             "filesystem": {

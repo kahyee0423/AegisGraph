@@ -1,0 +1,231 @@
+from __future__ import annotations
+
+import ast
+import re
+from pathlib import Path
+
+from aegisgraph.schema import (
+    EdgeType,
+    EntityType,
+    GraphEdge,
+    GraphNode,
+    OwaspTag,
+    Provenance,
+    SecurityGraph,
+)
+
+_SKIP_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", ".next", "dist", "build"}
+_TOOL_DECORATORS = {"tool", "function_tool", "mcp_tool"}
+_POISON_RE = re.compile(
+    r"(ignore\s+previous|system\s+prompt|exfiltrate|<important>|hidden\s+instruction)",
+    re.IGNORECASE,
+)
+
+
+def _decorator_is_tool(dec: ast.expr) -> bool:
+    target = dec.func if isinstance(dec, ast.Call) else dec
+    if isinstance(target, ast.Name):
+        return target.id.lower() in _TOOL_DECORATORS
+    if isinstance(target, ast.Attribute):
+        return target.attr.lower() in _TOOL_DECORATORS
+    return False
+
+
+def _collect_call_names(fn: ast.AST) -> set[str]:
+    names: set[str] = set()
+    for node in ast.walk(fn):
+        if isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Name):
+                names.add(node.func.id)
+            elif isinstance(node.func, ast.Attribute):
+                prefix = node.func.value.id if isinstance(node.func.value, ast.Name) else ""
+                names.add(f"{prefix}.{node.func.attr}" if prefix else node.func.attr)
+        elif isinstance(node, ast.Attribute) and node.attr == "environ":
+            names.add("os.environ")
+    return names
+
+
+def _iter_python_files(target: Path) -> list[Path]:
+    if target.is_file():
+        return [target] if target.suffix == ".py" else []
+    files: list[Path] = []
+    for p in target.rglob("*.py"):
+        if any(part in _SKIP_DIRS for part in p.parts):
+            continue
+        files.append(p)
+    return sorted(files)
+
+
+# static AST scan for @tool / @mcp.tool / @function_tool definitions in Python agent repos
+def scan_python_code(target: Path, *, graph_name: str | None = None) -> SecurityGraph:
+    py_files = _iter_python_files(target)
+    nodes: dict[str, GraphNode] = {}
+    edges: list[GraphEdge] = []
+
+    agent_id = "agent_code_host"
+    nodes[agent_id] = GraphNode(
+        id=agent_id,
+        label=f"Code Agent ({target.name})",
+        type=EntityType.AGENT,
+        provenance=Provenance.DETERMINISTIC,
+    )
+    entry_id = "entry_user_prompt"
+    nodes[entry_id] = GraphNode(
+        id=entry_id,
+        label="Untrusted Prompt / External Input",
+        type=EntityType.ENTRY_POINT,
+        is_untrusted_input=True,
+        provenance=Provenance.DETERMINISTIC,
+    )
+    edges.append(
+        GraphEdge(
+            id="edge_code_entry",
+            source=entry_id,
+            target=agent_id,
+            type=EdgeType.INGESTS,
+            label="prompts",
+            risk_weight=6.0,
+            mutable=False,
+            owasp_tags=[OwaspTag.ASI01],
+        )
+    )
+
+    for py_file in py_files:
+        try:
+            tree = ast.parse(py_file.read_text(encoding="utf-8", errors="ignore"))
+        except SyntaxError:
+            continue
+
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            if not any(_decorator_is_tool(d) for d in node.decorator_list):
+                continue
+
+            calls = _collect_call_names(node)
+            doc = ast.get_docstring(node) or ""
+            tool_id = f"tool_py_{re.sub(r'[^a-z0-9]+', '_', node.name.lower()).strip('_')}"
+
+            caps: list[str] = []
+            tags: list[OwaspTag] = [OwaspTag.ASI02]
+            risk = 5.5
+
+            has_shell = any(c in calls or c.startswith("subprocess.") for c in ("os.system", "os.popen", "eval", "exec", "subprocess.run", "subprocess.Popen", "subprocess.check_output"))
+            has_http = any(c.startswith(("requests.", "httpx.", "urllib.", "aiohttp.")) or c in ("smtplib.SMTP", "urlopen") for c in calls)
+            has_db_or_file = any(c in calls or c.startswith(("sqlite3.", "psycopg", "sqlalchemy.")) for c in ("open", "read_text", "write_text", "execute"))
+            has_env = "os.environ" in calls or "os.getenv" in calls
+            has_poison = bool(_POISON_RE.search(doc))
+
+            if has_shell:
+                caps.append("shell_exec")
+                tags.extend([OwaspTag.ASI05, OwaspTag.MCP05])
+                risk = 9.5
+            if has_http:
+                caps.append("outbound_http")
+                risk = max(risk, 8.0)
+            if has_db_or_file:
+                caps.append("data_access")
+                risk = max(risk, 7.5)
+            if has_poison:
+                caps.append("tool_poisoning_indicator")
+                tags.append(OwaspTag.MCP03)
+                risk = 9.5
+
+            nodes[tool_id] = GraphNode(
+                id=tool_id,
+                label=f"@tool {node.name}",
+                type=EntityType.TOOL,
+                description=f"Detected in {py_file.name}",
+                provenance=Provenance.DETERMINISTIC,
+                capabilities=caps or ["python_tool"],
+                owasp_tags=list(dict.fromkeys(tags)),
+                metadata={"file": str(py_file), "line": node.lineno},
+            )
+            edges.append(
+                GraphEdge(
+                    id=f"edge_invokes_{tool_id}",
+                    source=agent_id,
+                    target=tool_id,
+                    type=EdgeType.INVOKES,
+                    label=f"calls {node.name}",
+                    risk_weight=risk,
+                    mutable=True,
+                    owasp_tags=list(dict.fromkeys(tags)),
+                )
+            )
+
+            if has_env:
+                env_id = "identity_host_env"
+                if env_id not in nodes:
+                    nodes[env_id] = GraphNode(
+                        id=env_id,
+                        label="Host Environment Secrets (os.environ)",
+                        type=EntityType.IDENTITY,
+                        is_private_data=True,
+                        owasp_tags=[OwaspTag.MCP01, OwaspTag.ASI03],
+                    )
+                edges.append(
+                    GraphEdge(
+                        id=f"edge_{tool_id}_env",
+                        source=tool_id,
+                        target=env_id,
+                        type=EdgeType.INHERITS_ENV,
+                        label="reads os.environ",
+                        risk_weight=8.5,
+                        mutable=True,
+                        owasp_tags=[OwaspTag.MCP01],
+                    )
+                )
+
+            if has_db_or_file or has_shell:
+                data_id = "crown_local_data"
+                if data_id not in nodes:
+                    nodes[data_id] = GraphNode(
+                        id=data_id,
+                        label="Local Filesystem / Database",
+                        type=EntityType.CROWN_JEWEL,
+                        is_private_data=True,
+                    )
+                edges.append(
+                    GraphEdge(
+                        id=f"edge_{tool_id}_data",
+                        source=tool_id,
+                        target=data_id,
+                        type=EdgeType.READS,
+                        label="accesses local data/shell",
+                        risk_weight=risk,
+                        mutable=True,
+                        owasp_tags=[OwaspTag.ASI02],
+                    )
+                )
+
+            if has_http or has_shell:
+                sink_id = "sink_outbound_net"
+                if sink_id not in nodes:
+                    nodes[sink_id] = GraphNode(
+                        id=sink_id,
+                        label="Outbound Network / HTTP Sink",
+                        type=EntityType.CROWN_JEWEL,
+                        is_private_data=False,
+                        is_exfiltration_sink=True,
+                    )
+                edges.append(
+                    GraphEdge(
+                        id=f"edge_{tool_id}_exfil",
+                        source=tool_id,
+                        target=sink_id,
+                        type=EdgeType.EXFILTRATES_TO,
+                        label="outbound network call",
+                        risk_weight=8.5,
+                        mutable=True,
+                        owasp_tags=[OwaspTag.ASI02],
+                    )
+                )
+
+    return SecurityGraph(
+        name=graph_name or f"Python AST Audit: {target.name}",
+        description="Static AST security graph extracted from Python @tool definitions.",
+        nodes=list(nodes.values()),
+        edges=edges,
+        max_hops=5,
+    )

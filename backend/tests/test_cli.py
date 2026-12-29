@@ -1,5 +1,3 @@
-"""Unit tests for the local aegisgraph CLI (CI/CD exit codes & exports)."""
-
 from __future__ import annotations
 
 import json

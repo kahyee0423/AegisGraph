@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { Check, Code2, Copy, ShieldCheck, X } from "lucide-react";
+import { Check, Code2, Copy, RotateCcw, ShieldCheck, X } from "lucide-react";
 import type {
   AuditReport,
   BlastRadiusResult,
@@ -12,8 +12,10 @@ interface RightPanelProps {
   report: AuditReport | null;
   blastRadius: BlastRadiusResult | null;
   selectedPathIdx: number | null;
+  hasActiveFixes: boolean;
   onSelectPathIdx: (idx: number | null) => void;
   onApplyWhatIf: (actions: WhatIfAction[]) => void;
+  onResetFixes: () => void;
   onExportCypher: () => Promise<string>;
 }
 
@@ -28,8 +30,10 @@ export function RightPanel({
   report,
   blastRadius,
   selectedPathIdx,
+  hasActiveFixes,
   onSelectPathIdx,
   onApplyWhatIf,
+  onResetFixes,
   onExportCypher,
 }: RightPanelProps) {
   const [cypherModal, setCypherModal] = useState<string | null>(null);
@@ -55,11 +59,17 @@ export function RightPanel({
     );
   }
 
-  const topChokepoint = report.chokepoints[0] ?? null;
+  const topChokepoints = report.chokepoints.slice(0, 2);
+
+  const strategyLabel = (s: string) => {
+    if (s === "weighted_min_cut") return "Edge Min-Cut";
+    if (s === "node_cut") return "Node-Cut (Disable Tool)";
+    return "Quick Win";
+  };
 
   return (
     <aside className="w-80 shrink-0 h-full border-l border-slate-800/80 bg-[#0a0f1d] flex flex-col">
-      {/* Header */}
+
       <div className="px-4 py-3.5 border-b border-slate-800/80 flex items-center justify-between">
         <span className="text-xs font-semibold text-slate-200">
           Security Audit
@@ -69,9 +79,8 @@ export function RightPanel({
         </span>
       </div>
 
-      {/* Body */}
       <div className="flex-1 overflow-y-auto p-4 space-y-5">
-        {/* Compact Risk + Metrics Card */}
+
         <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-3.5 space-y-3">
           <div className="flex items-baseline justify-between">
             <div className="flex items-baseline gap-1.5">
@@ -113,39 +122,60 @@ export function RightPanel({
           </div>
         </div>
 
-        {/* Optimal Fix */}
         <div className="space-y-2">
-          <div className="text-[11px] font-medium text-slate-400">
-            Recommended Fix
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="font-medium text-slate-400">Recommended Fixes</span>
+            {hasActiveFixes && (
+              <button
+                onClick={onResetFixes}
+                className="inline-flex items-center gap-1 text-sky-400 hover:text-sky-300"
+              >
+                <RotateCcw className="w-3 h-3" /> Reset
+              </button>
+            )}
           </div>
-          {!topChokepoint ? (
+          {topChokepoints.length === 0 ? (
             <div className="rounded-lg border border-emerald-500/30 bg-emerald-950/20 p-3 text-xs text-emerald-300 flex items-center gap-2">
               <ShieldCheck className="w-4 h-4 shrink-0" />
               No active attack paths remain.
             </div>
           ) : (
-            <div className="rounded-lg border border-slate-800 bg-slate-900/40 p-3 space-y-2.5">
-              <p className="text-[11px] text-slate-300 leading-relaxed">
-                {topChokepoint.remediation_action}
-              </p>
-              <button
-                onClick={() =>
-                  onApplyWhatIf(
-                    topChokepoint.edge_ids.map((eid) => ({
-                      edge_id: eid,
-                      action: "add_hitl",
-                    }))
-                  )
-                }
-                className="w-full rounded-md bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 py-1.5 text-[11px] font-medium text-emerald-200 transition"
-              >
-                Apply HITL Gate (-{topChokepoint.paths_eliminated_pct}%)
-              </button>
+            <div className="space-y-2">
+              {topChokepoints.map((cp, idx) => (
+                <div
+                  key={`${cp.strategy}-${idx}`}
+                  className="rounded-lg border border-slate-800 bg-slate-900/40 p-3 space-y-2"
+                >
+                  <div className="flex items-center justify-between text-[10px]">
+                    <span className="font-semibold text-emerald-300">
+                      {strategyLabel(cp.strategy)}
+                    </span>
+                    <span className="font-mono text-emerald-400">
+                      -{cp.paths_eliminated_pct}%
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-300 leading-relaxed">
+                    {cp.remediation_action}
+                  </p>
+                  <button
+                    onClick={() =>
+                      onApplyWhatIf(
+                        cp.edge_ids.map((eid) => ({
+                          edge_id: eid,
+                          action: cp.strategy === "node_cut" ? "revoke" : "add_hitl",
+                        }))
+                      )
+                    }
+                    className="w-full rounded-md bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 py-1.5 text-[11px] font-medium text-emerald-200 transition"
+                  >
+                    {idx === 0 ? "Preview Optimal Fix" : "Preview Alternative"}
+                  </button>
+                </div>
+              ))}
             </div>
           )}
         </div>
 
-        {/* Top Attack Paths */}
         {report.attack_paths.length > 0 && (
           <div className="space-y-2">
             <div className="flex items-center justify-between text-[11px]">
@@ -191,7 +221,6 @@ export function RightPanel({
           </div>
         )}
 
-        {/* OWASP Pills */}
         {Object.keys(report.owasp_summary).length > 0 && (
           <div className="space-y-2">
             <div className="text-[11px] font-medium text-slate-400">
@@ -212,7 +241,6 @@ export function RightPanel({
         )}
       </div>
 
-      {/* Footer */}
       <div className="p-3 border-t border-slate-800/80">
         <button
           onClick={handleOpenCypher}
@@ -223,7 +251,6 @@ export function RightPanel({
         </button>
       </div>
 
-      {/* Cypher Modal */}
       {cypherModal !== null && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="w-full max-w-2xl rounded-xl border border-slate-800 bg-slate-950 shadow-2xl overflow-hidden">

@@ -1,5 +1,3 @@
-"""AegisGraph — Neurosymbolic Attack-Path & Blast-Radius Engine for Agentic AI & MCP."""
-
 from aegisgraph.engine import SecurityGraphEngine
 from aegisgraph.schema import (
     AttackPath,

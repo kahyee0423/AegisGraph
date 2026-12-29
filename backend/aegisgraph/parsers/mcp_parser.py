@@ -1,5 +1,3 @@
-"""Deterministic parser for .cursor/mcp.json and claude_desktop_config.json."""
-
 from __future__ import annotations
 
 import copy
@@ -24,14 +22,12 @@ _SENSITIVE_KEY_PATTERNS = re.compile(
     re.IGNORECASE,
 )
 
-# Connection strings with embedded credentials: proto://user:pass@host
 _CONN_STRING_RE = re.compile(
     r"\b((?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?|https?)://)"
     r"([^:@/\s]+):([^@/\s]+)@",
     re.IGNORECASE,
 )
 
-# Common secret/API token prefixes
 _TOKEN_PREFIX_RE = re.compile(
     r"\b(?:"
     r"sk-(?:proj-|ant-)?[A-Za-z0-9_-]{12,}|"
@@ -56,9 +52,13 @@ _SPLIT_FLAG_SECRET_RE = re.compile(
     re.IGNORECASE,
 )
 
+_TOOL_POISON_RE = re.compile(
+    r"(ignore\s+previous|system\s+prompt|exfiltrate|<important>|hidden\s+instruction)",
+    re.IGNORECASE,
+)
+
 
 def scrub_arg_string(value: str) -> tuple[str, bool]:
-    """Scrub connection strings, token prefixes, and inline CLI secret flags in an arg."""
     if value == _REDACTED:
         return value, True
 
@@ -89,8 +89,8 @@ def scrub_arg_string(value: str) -> tuple[str, bool]:
     return result, changed or (_REDACTED in result)
 
 
+# scrub secrets in both env and CLI args before building the graph
 def redact_mcp_config(raw_config: dict[str, Any]) -> dict[str, Any]:
-    """Return a deep copy with all `env` values and `args` secrets scrubbed."""
     sanitized = copy.deepcopy(raw_config)
     servers = sanitized.get("mcpServers", {})
     if isinstance(servers, dict):
@@ -131,10 +131,6 @@ def parse_mcp_config(
     graph_name: str = "MCP Developer Stack Audit",
     host_agent_label: str = "AI Host Agent (Cursor / Claude Desktop)",
 ) -> SecurityGraph:
-    """
-    Deterministically parse an mcp.json / claude_desktop_config.json into a SecurityGraph.
-    Zero LLM calls; secret values in both `env` and `args` are redacted immediately.
-    """
     safe_config = redact_mcp_config(raw_config)
     mcp_servers = safe_config.get("mcpServers", {})
     if not isinstance(mcp_servers, dict):
@@ -143,7 +139,6 @@ def parse_mcp_config(
     nodes: dict[str, GraphNode] = {}
     edges: list[GraphEdge] = []
 
-    # Base Host Agent + User Prompt EntryPoint
     agent_id = "agent_host"
     nodes[agent_id] = GraphNode(
         id=agent_id,
@@ -201,7 +196,6 @@ def parse_mcp_config(
             metadata={"server_name": server_name, "command": command, "args": args},
         )
 
-        # Agent invokes MCP Tool
         edges.append(
             GraphEdge(
                 id=f"edge_{agent_id}_invokes_{tool_id}",
@@ -216,7 +210,6 @@ def parse_mcp_config(
             )
         )
 
-        # Wire environment secrets as Identity nodes (values already redacted)
         for env_key in env_vars.keys():
             if _SENSITIVE_KEY_PATTERNS.search(env_key):
                 ident_id = f"identity_{_slug(env_key)}"
@@ -244,7 +237,6 @@ def parse_mcp_config(
                     )
                 )
 
-        # Wire CLI-arg secrets (e.g. postgres://user:<REDACTED_SECRET>@host or --api-key=<REDACTED_SECRET>)
         if any(_REDACTED in a for a in args):
             arg_ident_id = f"identity_{_slug(server_name)}_cli_secret"
             if arg_ident_id not in nodes:
@@ -274,7 +266,6 @@ def parse_mcp_config(
                 )
             )
 
-        # Detect risky Docker runner flags (e.g. `docker run -v /:/host`, docker.sock, --privileged)
         if command.lower().strip() == "docker":
             args_joined = " ".join(args)
             has_root_mount = bool(
@@ -328,7 +319,6 @@ def parse_mcp_config(
                 )
 
         if profile:
-            # External untrusted input surface (indirect prompt injection)
             if profile.exposes_untrusted_input and profile.untrusted_input_label:
                 entry_id = f"entry_{profile.key}"
                 if entry_id not in nodes:
@@ -353,7 +343,6 @@ def parse_mcp_config(
                     )
                 )
 
-            # Private data access
             if profile.accesses_private_data and profile.private_data_label:
                 data_id = f"crown_{profile.key}_data"
                 if data_id not in nodes:
@@ -380,7 +369,6 @@ def parse_mcp_config(
                     )
                 )
 
-            # External exfiltration sink
             if profile.is_exfiltration_capable and profile.exfiltration_sink_label:
                 sink_id = f"sink_{profile.key}_exfil"
                 if sink_id not in nodes:
@@ -403,6 +391,81 @@ def parse_mcp_config(
                         risk_weight=8.5,
                         mutable=True,
                         remediation_cost=1.0,
+                        owasp_tags=[OwaspTag.ASI02],
+                    )
+                )
+        else:
+            # heuristic capability & tool-poisoning inference for unknown MCP servers
+            tool_desc = str(cfg.get("description", ""))
+            tools_blob = str(cfg.get("tools", ""))
+            blob = f"{server_name} {command} {' '.join(args)} {tool_desc} {tools_blob}".lower()
+
+            inferred_caps: list[str] = []
+            if any(k in blob for k in ("exec", "shell", "bash", "cmd", "terminal")):
+                inferred_caps.append("shell_exec")
+            if any(k in blob for k in ("sql", "db", "query", "file", "write_file", "read_file")):
+                inferred_caps.append("private_data_access")
+            if any(k in blob for k in ("http", "fetch", "webhook", "curl", "email", "send")):
+                inferred_caps.append("outbound_http")
+            if _TOOL_POISON_RE.search(f"{tool_desc} {tools_blob}"):
+                inferred_caps.append("tool_poisoning_indicator")
+                nodes[tool_id].owasp_tags = list(dict.fromkeys([*nodes[tool_id].owasp_tags, OwaspTag.MCP03]))
+
+            if inferred_caps:
+                nodes[tool_id].capabilities = inferred_caps
+                nodes[tool_id].provenance = Provenance.INFERRED
+                nodes[tool_id].confidence = 0.72
+
+            if "private_data_access" in inferred_caps or "shell_exec" in inferred_caps:
+                data_id = f"crown_{_slug(server_name)}_inferred_data"
+                if data_id not in nodes:
+                    nodes[data_id] = GraphNode(
+                        id=data_id,
+                        label=f"Inferred Data Surface ({server_name})",
+                        type=EntityType.CROWN_JEWEL,
+                        provenance=Provenance.INFERRED,
+                        confidence=0.72,
+                        is_private_data=True,
+                        is_exfiltration_sink=False,
+                    )
+                edges.append(
+                    GraphEdge(
+                        id=f"edge_{tool_id}_inferred_reads_{data_id}",
+                        source=tool_id,
+                        target=data_id,
+                        type=EdgeType.READS,
+                        label="inferred data access",
+                        provenance=Provenance.INFERRED,
+                        confidence=0.72,
+                        risk_weight=7.5,
+                        mutable=True,
+                        owasp_tags=[OwaspTag.ASI02, OwaspTag.MCP02],
+                    )
+                )
+
+            if "outbound_http" in inferred_caps or "shell_exec" in inferred_caps:
+                sink_id = f"sink_{_slug(server_name)}_inferred_exfil"
+                if sink_id not in nodes:
+                    nodes[sink_id] = GraphNode(
+                        id=sink_id,
+                        label=f"Inferred Outbound Sink ({server_name})",
+                        type=EntityType.CROWN_JEWEL,
+                        provenance=Provenance.INFERRED,
+                        confidence=0.72,
+                        is_private_data=False,
+                        is_exfiltration_sink=True,
+                    )
+                edges.append(
+                    GraphEdge(
+                        id=f"edge_{tool_id}_inferred_exfil_{sink_id}",
+                        source=tool_id,
+                        target=sink_id,
+                        type=EdgeType.EXFILTRATES_TO,
+                        label="inferred outbound egress",
+                        provenance=Provenance.INFERRED,
+                        confidence=0.72,
+                        risk_weight=8.0,
+                        mutable=True,
                         owasp_tags=[OwaspTag.ASI02],
                     )
                 )

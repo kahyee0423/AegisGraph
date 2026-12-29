@@ -1,5 +1,3 @@
-"""Unit tests for deterministic MCP config parser and secret redaction."""
-
 from __future__ import annotations
 
 from aegisgraph.engine import SecurityGraphEngine
@@ -21,7 +19,6 @@ def test_secret_redaction_strips_raw_values() -> None:
     }
     redacted = redact_mcp_config(raw)
     assert redacted["mcpServers"]["postgres"]["env"]["DATABASE_URL"] == "<REDACTED_SECRET>"
-    # Original dict is not mutated
     assert "TopSecretPassword123" in raw["mcpServers"]["postgres"]["env"]["DATABASE_URL"]
 
     graph = parse_mcp_config(raw)
@@ -34,7 +31,6 @@ def test_cursor_dev_stack_preset_detects_lethal_trifecta() -> None:
     graph = preset_cursor_dev_stack()
     dumped = graph.model_dump_json()
 
-    # Raw secret values must never leak into the SecurityGraph
     assert "supersecret" not in dumped
     assert "ghp_realTokenWouldBeRedacted12345" not in dumped
 
@@ -85,7 +81,6 @@ def test_secret_redaction_scrubs_secrets_inside_cli_args() -> None:
     assert "sk-proj-abc1234567890xyz" not in dumped
     assert "ghp_RealGithubTokenValue1234567890" not in dumped
 
-    # Both CLI-arg secrets should still be modeled as Identity nodes in the graph
     node_ids = {n.id for n in graph.nodes}
     assert "identity_postgres_cli_secret" in node_ids
     assert "identity_custom_api_cli_secret" in node_ids
@@ -122,16 +117,13 @@ def test_messy_real_world_mcp_formats_and_expanded_catalog() -> None:
     graph = parse_mcp_config(raw)
     node_ids = {n.id for n in graph.nodes}
 
-    # Expanded catalog matched playwright, supabase, sqlite, filesystem (via docker), sequential-thinking
     assert "crown_supabase_data" in node_ids
     assert "crown_sqlite_data" in node_ids
     assert "sink_playwright_exfil" in node_ids
     assert "entry_playwright" in node_ids
 
-    # Docker host root mount (-v /:/host) flagged as host escape CrownJewel
     assert "crown_docker_host_fs" in node_ids
 
-    # OSV package extractor handles pinned scoped npm & uvx --from
     pw_ref = extract_package_ref("npx", ["-y", "@playwright/mcp@0.1.5"])
     assert pw_ref is not None and pw_ref.name == "@playwright/mcp" and pw_ref.version == "0.1.5"
 
@@ -157,5 +149,3 @@ def test_safe_reasoning_only_mcp_config_has_zero_attack_paths() -> None:
     assert report.total_attack_paths == 0
     assert len(report.lethal_trifectas) == 0
     assert report.risk_level == "Low"
-
-

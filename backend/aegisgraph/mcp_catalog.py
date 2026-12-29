@@ -1,5 +1,3 @@
-"""Curated capability profiles for 38 widely used real-world MCP servers (2025-2026)."""
-
 from __future__ import annotations
 
 import re
@@ -10,7 +8,6 @@ from aegisgraph.schema import OwaspTag
 
 @dataclass(frozen=True)
 class McpServerProfile:
-    """Static security profile for a known MCP server package or binary."""
 
     key: str
     display_name: str
@@ -26,10 +23,7 @@ class McpServerProfile:
     owasp_tags: tuple[OwaspTag, ...] = field(default_factory=tuple)
 
 
-# Ordered from most specific to most general so e.g. github/gitlab match before git,
-# supabase/neon match before postgres, firecrawl matches before fetch.
 MCP_CATALOG: tuple[McpServerProfile, ...] = (
-    # --- Databases & BaaS ---
     McpServerProfile(
         key="supabase",
         display_name="Supabase MCP Server",
@@ -100,7 +94,6 @@ MCP_CATALOG: tuple[McpServerProfile, ...] = (
         base_risk_weight=8.0,
         owasp_tags=(OwaspTag.ASI03, OwaspTag.MCP01),
     ),
-    # --- Filesystem & Code Hosting ---
     McpServerProfile(
         key="filesystem",
         display_name="Filesystem MCP Server",
@@ -149,7 +142,6 @@ MCP_CATALOG: tuple[McpServerProfile, ...] = (
         base_risk_weight=6.5,
         owasp_tags=(OwaspTag.ASI02, OwaspTag.MCP02),
     ),
-    # --- Browsers, Scraping & Web Search ---
     McpServerProfile(
         key="playwright",
         display_name="Playwright Browser MCP Server",
@@ -222,7 +214,6 @@ MCP_CATALOG: tuple[McpServerProfile, ...] = (
         base_risk_weight=8.0,
         owasp_tags=(OwaspTag.ASI01, OwaspTag.ASI02, OwaspTag.MCP06),
     ),
-    # --- Messaging & Communications ---
     McpServerProfile(
         key="slack",
         display_name="Slack MCP Server",
@@ -285,7 +276,6 @@ MCP_CATALOG: tuple[McpServerProfile, ...] = (
         base_risk_weight=7.5,
         owasp_tags=(OwaspTag.ASI01, OwaspTag.ASI02),
     ),
-    # --- Cloud, Infrastructure & Execution ---
     McpServerProfile(
         key="shell",
         display_name="Shell / Command Execution MCP Server",
@@ -362,7 +352,6 @@ MCP_CATALOG: tuple[McpServerProfile, ...] = (
         base_risk_weight=8.0,
         owasp_tags=(OwaspTag.ASI03, OwaspTag.MCP01),
     ),
-    # --- SaaS, Payments, Observability & Productivity ---
     McpServerProfile(
         key="stripe",
         display_name="Stripe Payments MCP Server",
@@ -433,7 +422,6 @@ MCP_CATALOG: tuple[McpServerProfile, ...] = (
         base_risk_weight=8.0,
         owasp_tags=(OwaspTag.ASI01, OwaspTag.ASI02, OwaspTag.MCP02),
     ),
-    # --- Memory & Safe Reasoning / Docs Controls ---
     McpServerProfile(
         key="memory",
         display_name="Knowledge Graph Memory MCP Server",
@@ -470,7 +458,6 @@ MCP_CATALOG: tuple[McpServerProfile, ...] = (
 
 
 def _token_matches(token: str, haystack: str) -> bool:
-    """Match hyphenated/scoped tokens cleanly, using word boundaries for short tokens."""
     if len(token) <= 4 and token.isalnum():
         return bool(re.search(rf"(?<![a-z0-9]){re.escape(token)}(?![a-z0-9])", haystack))
     return token in haystack
@@ -479,8 +466,6 @@ def _token_matches(token: str, haystack: str) -> bool:
 def match_mcp_profile(
     server_name: str, command: str, args: list[str]
 ) -> McpServerProfile | None:
-    """Deterministically match an MCP server entry to a known capability profile."""
-    # Exclude bare `docker` command from matching the docker-mcp server when docker is just the runner
     cmd_part = "" if command.lower().strip() == "docker" else command
     haystack = " ".join([server_name, cmd_part, *args]).lower()
     for profile in MCP_CATALOG:

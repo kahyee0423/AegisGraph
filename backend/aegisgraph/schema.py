@@ -1,5 +1,3 @@
-"""Strongly typed Pydantic v2 schema for AegisGraph security knowledge graphs."""
-
 from __future__ import annotations
 
 from enum import Enum
@@ -9,17 +7,15 @@ from pydantic import BaseModel, Field, model_validator
 
 
 class EntityType(str, Enum):
-    """5 core color-coded entity classes rendered on the AegisGraph canvas."""
 
-    ENTRY_POINT = "EntryPoint"  # Red: untrusted inputs (emails, prompts, GitHub issues)
-    AGENT = "Agent"  # Blue: LLM agents, orchestrators, coding assistants
-    TOOL = "Tool"  # Yellow: MCP servers, function tools, shell/HTTP tools
-    IDENTITY = "Identity"  # Orange: service accounts, API keys, OAuth tokens, .env secrets
-    CROWN_JEWEL = "CrownJewel"  # Purple: PII databases, secret vaults, outbound exfil sinks
+    ENTRY_POINT = "EntryPoint"
+    AGENT = "Agent"
+    TOOL = "Tool"
+    IDENTITY = "Identity"
+    CROWN_JEWEL = "CrownJewel"
 
 
 class EdgeType(str, Enum):
-    """Typed directed security relationships between entities."""
 
     INGESTS = "INGESTS"
     DELEGATES_TO = "DELEGATES_TO"
@@ -29,21 +25,20 @@ class EdgeType(str, Enum):
     READS = "READS"
     WRITES = "WRITES"
     EXFILTRATES_TO = "EXFILTRATES_TO"
+    WRITES_MEMORY = "WRITES_MEMORY"
+    READS_MEMORY = "READS_MEMORY"
     HAS_VULNERABILITY = "HAS_VULNERABILITY"
     PRIVILEGE_ESCALATES = "PRIVILEGE_ESCALATES"
 
 
 class Provenance(str, Enum):
-    """Whether a graph element came from deterministic parsing or LLM extraction."""
 
     DETERMINISTIC = "deterministic"
     INFERRED = "inferred"
 
 
 class OwaspTag(str, Enum):
-    """OWASP Top 10 for Agentic Applications (2026) & OWASP MCP Top 10."""
 
-    # OWASP Agentic Security Issues (ASI)
     ASI01 = "ASI01: Agent Goal Hijacking"
     ASI02 = "ASI02: Tool Misuse & Exploitation"
     ASI03 = "ASI03: Identity & Privilege Abuse"
@@ -55,7 +50,6 @@ class OwaspTag(str, Enum):
     ASI09 = "ASI09: Human-Agent Trust Exploitation"
     ASI10 = "ASI10: Rogue Agents"
 
-    # OWASP MCP Top 10
     MCP01 = "MCP01: Secret & Token Exposure"
     MCP02 = "MCP02: Permission Creep & Over-Privileged Tools"
     MCP03 = "MCP03: Tool Poisoning"
@@ -65,7 +59,6 @@ class OwaspTag(str, Enum):
 
 
 class GraphNode(BaseModel):
-    """A security-relevant node in the Agentic AI / MCP architecture."""
 
     id: str = Field(..., min_length=1, description="Canonical unique identifier")
     label: str = Field(..., min_length=1, description="Human-readable display name")
@@ -75,10 +68,13 @@ class GraphNode(BaseModel):
     confidence: float = Field(default=1.0, ge=0.0, le=1.0)
     risk_score: float = Field(default=0.0, ge=0.0, le=10.0)
 
-    # Explicit Lethal Trifecta role flags (auto-populated for common types if unset)
     is_untrusted_input: bool = False
     is_private_data: bool = False
     is_exfiltration_sink: bool = False
+    is_memory_store: bool = False
+    data_classification: Literal["public", "internal", "confidential", "pii"] = "confidential"
+    scope_constraint: str | None = None
+    replace_cost: float = Field(default=1.5, gt=0.0)
 
     capabilities: list[str] = Field(default_factory=list)
     cves: list[str] = Field(default_factory=list)
@@ -93,13 +89,13 @@ class GraphNode(BaseModel):
             self.type == EntityType.CROWN_JEWEL
             and not self.is_private_data
             and not self.is_exfiltration_sink
+            and self.data_classification != "public"
         ):
             self.is_private_data = True
         return self
 
 
 class GraphEdge(BaseModel):
-    """A directed, weighted permission or data-flow edge between two nodes."""
 
     id: str = Field(..., min_length=1, description="Unique edge identifier")
     source: str = Field(..., min_length=1)
@@ -109,29 +105,24 @@ class GraphEdge(BaseModel):
     provenance: Provenance = Provenance.DETERMINISTIC
     confidence: float = Field(default=1.0, ge=0.0, le=1.0)
 
-    # Higher risk_weight = easier/more dangerous for an attacker to traverse
     risk_weight: float = Field(default=5.0, gt=0.0, le=10.0)
 
-    # Remediation modeling for weighted min-cut:
-    # Immutable edges (e.g. external attacker emailing a support inbox) cannot be revoked.
     mutable: bool = True
     remediation_cost: float = Field(default=1.0, gt=0.0)
 
-    # Interactive "What-If" remediation toggles
     revoked: bool = False
     has_hitl_gate: bool = False
+    scope_constraint: str | None = None
 
     owasp_tags: list[OwaspTag] = Field(default_factory=list)
     metadata: dict[str, Any] = Field(default_factory=dict)
 
     @property
     def is_active_for_autonomous_attack(self) -> bool:
-        """An edge is traversable by an autonomous exploit unless revoked or HITL-gated."""
         return not self.revoked and not self.has_hitl_gate
 
 
 class SecurityGraph(BaseModel):
-    """Complete typed security knowledge graph ready for deterministic analysis."""
 
     name: str = Field(..., min_length=1)
     description: str = ""
@@ -141,7 +132,6 @@ class SecurityGraph(BaseModel):
 
 
 class AttackPath(BaseModel):
-    """A verified multi-hop exploit chain from an untrusted entry point to a target."""
 
     path_nodes: list[str]
     path_edges: list[str]
@@ -154,11 +144,6 @@ class AttackPath(BaseModel):
 
 
 class LethalTrifectaFinding(BaseModel):
-    """
-    Branching Lethal Trifecta detection:
-    An agent or execution component reachable from untrusted input that can
-    simultaneously reach both private data and an external exfiltration sink.
-    """
 
     pivot_node_id: str
     pivot_node_label: str
@@ -170,7 +155,6 @@ class LethalTrifectaFinding(BaseModel):
 
 
 class BlastRadiusResult(BaseModel):
-    """Directed BFS reachability from a compromised node."""
 
     source_node_id: str
     max_hops: int
@@ -183,18 +167,17 @@ class BlastRadiusResult(BaseModel):
 
 
 class ChokepointRecommendation(BaseModel):
-    """Mathematically derived highest-ROI remediation action."""
 
     edge_ids: list[str]
     edge_labels: list[str]
+    node_ids: list[str] = Field(default_factory=list)
     paths_eliminated: int
     paths_eliminated_pct: float = Field(..., ge=0.0, le=100.0)
-    strategy: Literal["weighted_min_cut", "single_edge_impact"]
+    strategy: Literal["weighted_min_cut", "node_cut", "single_edge_impact"]
     remediation_action: str
 
 
 class InvariantViolation(BaseModel):
-    """A schema or security invariant failure caught by the deterministic validator."""
 
     code: str
     severity: Literal["error", "warning"]
@@ -203,14 +186,12 @@ class InvariantViolation(BaseModel):
 
 
 class WhatIfAction(BaseModel):
-    """Interactive remediation toggle applied to an edge."""
 
     edge_id: str
     action: Literal["revoke", "restore", "add_hitl", "remove_hitl"]
 
 
 class AuditReport(BaseModel):
-    """Complete deterministic security audit returned by SecurityGraphEngine."""
 
     graph_name: str
     global_risk_score: int = Field(..., ge=0, le=100)

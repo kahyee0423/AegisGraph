@@ -165,7 +165,7 @@ export function GraphCanvas({
 
   return (
     <div className="relative flex-1 h-full bg-[#070b14]">
-      {/* Minimal Status Pills */}
+
       {(hasTrifecta || blastRadius) && (
         <div className="absolute top-3 left-3 z-10 flex flex-wrap items-center gap-2">
           {hasTrifecta && (
@@ -192,7 +192,6 @@ export function GraphCanvas({
         </div>
       )}
 
-      {/* Compact What-If Edge Bar */}
       {selectedEdge && (
         <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 flex items-center gap-3 rounded-full border border-slate-700 bg-slate-950/95 px-4 py-2 shadow-xl">
           <span className="text-xs font-mono text-slate-300">

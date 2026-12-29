@@ -146,6 +146,22 @@ export default function AegisGraphDashboard() {
     return res.cypher;
   };
 
+  const hasActiveFixes = Boolean(
+    graph?.edges.some((e) => e.revoked || e.has_hitl_gate)
+  );
+
+  const handleResetFixes = async () => {
+    if (!graph) return;
+    const resetActions: WhatIfAction[] = [];
+    for (const e of graph.edges) {
+      if (e.revoked) resetActions.push({ edge_id: e.id, action: "restore" });
+      if (e.has_hitl_gate) resetActions.push({ edge_id: e.id, action: "remove_hitl" });
+    }
+    if (resetActions.length > 0) {
+      await handleApplyWhatIf(resetActions);
+    }
+  };
+
   return (
     <main className="h-screen w-screen flex flex-col overflow-hidden bg-[#070b14]">
       {error && (
@@ -187,8 +203,10 @@ export default function AegisGraphDashboard() {
           report={report}
           blastRadius={blastRadius}
           selectedPathIdx={selectedPathIdx}
+          hasActiveFixes={hasActiveFixes}
           onSelectPathIdx={setSelectedPathIdx}
           onApplyWhatIf={handleApplyWhatIf}
+          onResetFixes={handleResetFixes}
           onExportCypher={handleExportCypher}
         />
       </div>

@@ -1,5 +1,3 @@
-"""Integration tests for the AegisGraph FastAPI endpoints."""
-
 from __future__ import annotations
 
 from fastapi.testclient import TestClient
@@ -47,12 +45,10 @@ def test_parse_mcp_and_what_if_and_blast_radius_and_cypher() -> None:
     assert "super_secret_token_999" not in res.text
     graph = body["graph"]
 
-    # Audit endpoint
     audit_res = client.post("/audit", json=graph)
     assert audit_res.status_code == 200
     assert audit_res.json()["total_attack_paths"] > 0
 
-    # Blast radius endpoint
     blast_res = client.post(
         "/blast-radius",
         json={"graph": graph, "node_id": "agent_host", "max_hops": 3},
@@ -60,7 +56,6 @@ def test_parse_mcp_and_what_if_and_blast_radius_and_cypher() -> None:
     assert blast_res.status_code == 200
     assert blast_res.json()["total_reachable"] >= 2
 
-    # What-If endpoint: revoke first mutable edge
     mutable_edge = next(e for e in graph["edges"] if e["mutable"])
     wi_res = client.post(
         "/what-if",
@@ -72,7 +67,6 @@ def test_parse_mcp_and_what_if_and_blast_radius_and_cypher() -> None:
     assert wi_res.status_code == 200
     assert wi_res.json()["report"]["computation_ms"] < 50.0
 
-    # Cypher export endpoint
     cypher_res = client.post("/export/cypher", json=graph)
     assert cypher_res.status_code == 200
     assert "MERGE (n:" in cypher_res.json()["cypher"]
@@ -103,11 +97,9 @@ def test_parse_nl_payload_limit_and_rate_limit() -> None:
 
     nl_rate_limiter.reset()
 
-    # Oversized description (>4000 chars) rejected with 422
     too_long = client.post("/parse/nl", json={"description": "A" * 4005})
     assert too_long.status_code == 422
 
-    # Temporarily tighten limit to verify 429 behavior
     orig_max = nl_rate_limiter.max_requests
     nl_rate_limiter.max_requests = 2
     try:
@@ -163,4 +155,3 @@ def test_osv_ttl_cache_avoids_duplicate_requests(monkeypatch) -> None:
     assert second == {"@test/mcp-pkg": ["GHSA-test-1234"]}
     assert call_count == 1
     osv_enricher.clear_osv_cache()
-

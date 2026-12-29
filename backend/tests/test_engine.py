@@ -1,5 +1,3 @@
-"""Unit tests for the deterministic NetworkX SecurityGraphEngine."""
-
 from __future__ import annotations
 
 from aegisgraph.cypher import export_cypher
@@ -32,7 +30,6 @@ def test_support_ops_multi_hop_and_branching_lethal_trifecta() -> None:
     assert report.global_risk_score >= 80
     assert report.computation_ms < 50.0
 
-    # Branching Lethal Trifecta: Support Agent reaches PII via Ops Agent AND reaches Sink via Email Tool
     assert len(report.lethal_trifectas) == 1
     trifecta = report.lethal_trifectas[0]
     assert trifecta.pivot_node_id == "agent_support"
@@ -50,12 +47,10 @@ def test_weighted_min_cut_respects_immutable_entry_edges() -> None:
     assert len(min_cuts) == 1
     cut = min_cuts[0]
 
-    # Immutable external email ingress must NEVER be recommended for revocation
     assert "e1_email_to_support" not in cut.edge_ids
     assert cut.paths_eliminated_pct == 100.0
-    assert len(cut.edge_ids) == 2  # One edge on the Ops/PII branch + one on the Email/Exfil branch
+    assert len(cut.edge_ids) == 2
 
-    # Applying the recommended min-cut via What-If must eliminate 100% of attack paths
     actions = [WhatIfAction(edge_id=eid, action="revoke") for eid in cut.edge_ids]
     _, updated_report = engine.apply_what_if(actions)
     assert updated_report.total_attack_paths == 0
@@ -68,12 +63,10 @@ def test_what_if_hitl_gate_breaks_trifecta_fast() -> None:
     graph = preset_support_ops_trifecta()
     engine = SecurityGraphEngine(graph)
 
-    # Insert a HITL gate on Support -> Ops delegation
     _, updated = engine.apply_what_if(
         [WhatIfAction(edge_id="e2_support_delegates_ops", action="add_hitl")]
     )
     assert updated.computation_ms < 50.0
-    # Private data is no longer reachable from Support Agent, so Lethal Trifecta vanishes
     assert len(updated.lethal_trifectas) == 0
     assert all("crown_customer_pii" not in p.path_nodes for p in updated.attack_paths)
 
@@ -101,7 +94,6 @@ def test_article1_subprocess_env_leak_preset() -> None:
     assert len(report.lethal_trifectas) == 1
     assert report.lethal_trifectas[0].pivot_node_id == "agent_sim"
 
-    # Single-edge min-cut should identify e2_sim_to_subproc (cost 1.0)
     min_cut = next(c for c in report.chokepoints if c.strategy == "weighted_min_cut")
     assert min_cut.edge_ids == ["e2_sim_to_subproc"]
 

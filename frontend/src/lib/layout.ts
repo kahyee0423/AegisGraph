@@ -8,10 +8,6 @@ const COLUMN_BY_TYPE: Record<EntityType, number> = {
   CrownJewel: 4,
 };
 
-/**
- * Deterministic left-to-right tiered security layout so attack paths flow
- * naturally from EntryPoint -> Agent -> Tool -> Identity -> CrownJewel/Sink.
- */
 export function computeLayeredPositions(
   nodes: GraphNode[]
 ): Record<string, { x: number; y: number }> {
@@ -22,7 +18,6 @@ export function computeLayeredPositions(
     columns[col].push(node);
   }
 
-  // Spread multi-agent chains slightly horizontally if >1 Agent exists
   const positions: Record<string, { x: number; y: number }> = {};
   const colSpacing = 290;
   const rowSpacing = 145;
