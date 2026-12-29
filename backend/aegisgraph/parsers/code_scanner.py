@@ -20,6 +20,12 @@ _POISON_RE = re.compile(
     r"(ignore\s+previous|system\s+prompt|exfiltrate|<important>|hidden\s+instruction)",
     re.IGNORECASE,
 )
+# zero-width chars and Unicode Tag block (U+E0000-U+E007F) used in invisible tool poisoning
+_INVISIBLE_POISON_RE = re.compile(r"[\u200b-\u200f\u2060\ufeff\U000e0000-\U000e007f]")
+
+
+def _has_poison_indicator(text: str) -> bool:
+    return bool(_POISON_RE.search(text) or _INVISIBLE_POISON_RE.search(text))
 
 
 def _decorator_is_tool(dec: ast.expr) -> bool:
@@ -31,15 +37,31 @@ def _decorator_is_tool(dec: ast.expr) -> bool:
     return False
 
 
-def _collect_call_names(fn: ast.AST) -> set[str]:
+# map import aliases (e.g. `import subprocess as sp`, `from os import system as sx`) to full names
+def _build_alias_map(tree: ast.AST) -> dict[str, str]:
+    aliases: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                aliases[alias.asname or alias.name] = alias.name
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            for alias in node.names:
+                aliases[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+    return aliases
+
+
+def _collect_call_names(fn: ast.AST, aliases: dict[str, str]) -> set[str]:
     names: set[str] = set()
     for node in ast.walk(fn):
         if isinstance(node, ast.Call):
             if isinstance(node.func, ast.Name):
-                names.add(node.func.id)
+                names.add(aliases.get(node.func.id, node.func.id))
             elif isinstance(node.func, ast.Attribute):
-                prefix = node.func.value.id if isinstance(node.func.value, ast.Name) else ""
-                names.add(f"{prefix}.{node.func.attr}" if prefix else node.func.attr)
+                if isinstance(node.func.value, ast.Name):
+                    base = aliases.get(node.func.value.id, node.func.value.id)
+                    names.add(f"{base}.{node.func.attr}")
+                else:
+                    names.add(node.func.attr)
         elif isinstance(node, ast.Attribute) and node.attr == "environ":
             names.add("os.environ")
     return names
@@ -96,13 +118,24 @@ def scan_python_code(target: Path, *, graph_name: str | None = None) -> Security
         except SyntaxError:
             continue
 
-        for node in ast.walk(tree):
-            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                continue
+        aliases = _build_alias_map(tree)
+        fn_nodes = [
+            n
+            for n in ast.walk(tree)
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+        ]
+        # 1-hop same-file call map so helpers called by @tool functions propagate their capabilities
+        local_calls = {fn.name: _collect_call_names(fn, aliases) for fn in fn_nodes}
+
+        for node in fn_nodes:
             if not any(_decorator_is_tool(d) for d in node.decorator_list):
                 continue
 
-            calls = _collect_call_names(node)
+            calls = set(local_calls.get(node.name, set()))
+            for callee in list(calls):
+                if callee in local_calls:
+                    calls.update(local_calls[callee])
+
             doc = ast.get_docstring(node) or ""
             tool_id = f"tool_py_{re.sub(r'[^a-z0-9]+', '_', node.name.lower()).strip('_')}"
 
@@ -110,11 +143,22 @@ def scan_python_code(target: Path, *, graph_name: str | None = None) -> Security
             tags: list[OwaspTag] = [OwaspTag.ASI02]
             risk = 5.5
 
-            has_shell = any(c in calls or c.startswith("subprocess.") for c in ("os.system", "os.popen", "eval", "exec", "subprocess.run", "subprocess.Popen", "subprocess.check_output"))
-            has_http = any(c.startswith(("requests.", "httpx.", "urllib.", "aiohttp.")) or c in ("smtplib.SMTP", "urlopen") for c in calls)
-            has_db_or_file = any(c in calls or c.startswith(("sqlite3.", "psycopg", "sqlalchemy.")) for c in ("open", "read_text", "write_text", "execute"))
+            has_shell = any(
+                c in {"os.system", "os.popen", "eval", "exec"} or c.startswith("subprocess.")
+                for c in calls
+            )
+            has_http = any(
+                c.startswith(("requests.", "httpx.", "urllib.", "aiohttp."))
+                or c in {"smtplib.SMTP", "urlopen"}
+                for c in calls
+            )
+            has_db_or_file = any(
+                c in {"open", "read_text", "write_text", "execute"}
+                or c.startswith(("sqlite3.", "psycopg", "sqlalchemy."))
+                for c in calls
+            )
             has_env = "os.environ" in calls or "os.getenv" in calls
-            has_poison = bool(_POISON_RE.search(doc))
+            has_poison = _has_poison_indicator(doc)
 
             if has_shell:
                 caps.append("shell_exec")

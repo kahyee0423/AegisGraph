@@ -57,6 +57,9 @@ _TOOL_POISON_RE = re.compile(
     re.IGNORECASE,
 )
 
+# zero-width chars and Unicode Tag block (U+E0000-U+E007F)
+_INVISIBLE_POISON_RE = re.compile(r"[\u200b-\u200f\u2060\ufeff\U000e0000-\U000e007f]")
+
 
 def scrub_arg_string(value: str) -> tuple[str, bool]:
     if value == _REDACTED:
@@ -407,7 +410,7 @@ def parse_mcp_config(
                 inferred_caps.append("private_data_access")
             if any(k in blob for k in ("http", "fetch", "webhook", "curl", "email", "send")):
                 inferred_caps.append("outbound_http")
-            if _TOOL_POISON_RE.search(f"{tool_desc} {tools_blob}"):
+            if _TOOL_POISON_RE.search(f"{tool_desc} {tools_blob}") or _INVISIBLE_POISON_RE.search(f"{tool_desc} {tools_blob}"):
                 inferred_caps.append("tool_poisoning_indicator")
                 nodes[tool_id].owasp_tags = list(dict.fromkeys([*nodes[tool_id].owasp_tags, OwaspTag.MCP03]))
 

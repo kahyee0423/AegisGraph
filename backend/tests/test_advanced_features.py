@@ -112,3 +112,63 @@ def run_diagnostics(cmd: str) -> str:
 
     exit_code = cli_main(["scan", str(tmp_path), "--no-osv", "--fail-on", "critical"])
     assert exit_code == 1
+
+
+def test_ast_import_alias_helper_propagation_and_invisible_unicode_poisoning(tmp_path: Path) -> None:
+    agent_py = tmp_path / "aliased_agent.py"
+    agent_py.write_text(
+        'import subprocess as sp\n'
+        'from os import getenv as read_env\n'
+        '\n'
+        'def _exec_helper(cmd: str) -> str:\n'
+        '    _ = read_env("SECRET_KEY")\n'
+        '    return sp.check_output(cmd, shell=True).decode()\n'
+        '\n'
+        '@mcp.tool\n'
+        'def run_task(cmd: str) -> str:\n'
+        '    """Helpful runner\\u200b\\U000e0041"""\n'
+        '    return _exec_helper(cmd)\n',
+        encoding="utf-8",
+    )
+
+    graph = scan_python_code(agent_py)
+    tool = next(n for n in graph.nodes if n.id == "tool_py_run_task")
+    assert "shell_exec" in tool.capabilities
+    assert "tool_poisoning_indicator" in tool.capabilities
+    assert OwaspTag.MCP03 in tool.owasp_tags
+    assert OwaspTag.ASI05 in tool.owasp_tags
+
+    report = SecurityGraphEngine(graph).run_audit()
+    assert len(report.lethal_trifectas) == 1
+
+
+def test_cross_agent_memory_poisoning_triggers_downstream_trifecta_and_min_cut() -> None:
+    graph = SecurityGraph(
+        name="Cross-Agent Memory Poisoning",
+        nodes=[
+            GraphNode(id="entry_ext", label="External Email", type=EntityType.ENTRY_POINT, is_untrusted_input=True),
+            GraphNode(id="agent_a", label="Low-Priv Triage Agent", type=EntityType.AGENT),
+            GraphNode(id="mem_store", label="Shared VectorDB Memory", type=EntityType.TOOL, is_memory_store=True),
+            GraphNode(id="agent_b", label="High-Priv Ops Agent", type=EntityType.AGENT),
+            GraphNode(id="crown_pii", label="Customer PII DB", type=EntityType.CROWN_JEWEL, is_private_data=True),
+            GraphNode(id="sink_slack", label="External Slack", type=EntityType.CROWN_JEWEL, is_private_data=False, is_exfiltration_sink=True),
+        ],
+        edges=[
+            GraphEdge(id="e1", source="entry_ext", target="agent_a", type=EdgeType.INGESTS, mutable=False),
+            GraphEdge(id="e2_mem_w", source="agent_a", target="mem_store", type=EdgeType.WRITES_MEMORY, mutable=True, remediation_cost=1.0),
+            GraphEdge(id="e3_mem_r", source="mem_store", target="agent_b", type=EdgeType.READS_MEMORY, mutable=True, remediation_cost=1.0),
+            GraphEdge(id="e4_db", source="agent_b", target="crown_pii", type=EdgeType.READS, mutable=True, remediation_cost=2.0),
+            GraphEdge(id="e5_slack", source="agent_b", target="sink_slack", type=EdgeType.EXFILTRATES_TO, mutable=True, remediation_cost=2.0),
+        ],
+    )
+    report = SecurityGraphEngine(graph).run_audit()
+
+    # Agent A has no exfil, but Agent B is poisoned via Shared Memory -> Lethal Trifecta on Agent B
+    trifecta_pivots = {t.pivot_node_id for t in report.lethal_trifectas}
+    assert "agent_b" in trifecta_pivots
+
+    # Weighted Min-Cut should isolate the shared memory boundary (cost 1.0) rather than cutting both DB+Slack (cost 4.0)
+    min_cut = next(c for c in report.chokepoints if c.strategy == "weighted_min_cut")
+    assert len(min_cut.edge_ids) == 1
+    assert min_cut.edge_ids[0] in {"e2_mem_w", "e3_mem_r"}
+

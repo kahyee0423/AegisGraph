@@ -117,10 +117,13 @@ class SecurityGraphEngine:
                     continue
                 if entry.id not in self._nx or target.id not in self._nx:
                     continue
-                for node_seq in nx.all_simple_paths(
-                    self._nx, source=entry.id, target=target.id, cutoff=cutoff
+                # shortest_simple_paths yields by hop count so max_paths never drops short chains
+                if not nx.has_path(self._nx, entry.id, target.id):
+                    continue
+                for node_seq in nx.shortest_simple_paths(
+                    self._nx, source=entry.id, target=target.id
                 ):
-                    if len(paths) >= max_paths:
+                    if len(node_seq) - 1 > cutoff or len(paths) >= max_paths:
                         break
                     edge_ids: list[str] = []
                     edge_weights: list[float] = []
