@@ -35,6 +35,9 @@ pnpm-debug.log*
 .env.*
 !.env.example
 
+# External benchmark datasets
+benchmarks/external/
+
 # IDE / OS
 .vscode/
 .idea/

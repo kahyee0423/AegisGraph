@@ -342,7 +342,7 @@ def extract_graph_from_nl(
     description: str,
     *,
     graph_name: str = "Natural-Language Architecture Audit",
-    model: str = "gemini-2.5-flash",
+    model: str = "gemini-3.5-flash-lite",
 ) -> tuple[SecurityGraph, Literal["gemini", "heuristic_fallback"]]:
     api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
     if api_key:
@@ -350,7 +350,7 @@ def extract_graph_from_nl(
             from google import genai
             from google.genai import types
 
-            client = genai.Client(api_key=api_key)
+            client = genai.Client(api_key=api_key, http_options={"timeout": 30_000})
             response = client.models.generate_content(
                 model=model,
                 contents=description,

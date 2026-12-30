@@ -404,11 +404,13 @@ def parse_mcp_config(
             blob = f"{server_name} {command} {' '.join(args)} {tool_desc} {tools_blob}".lower()
 
             inferred_caps: list[str] = []
-            if any(k in blob for k in ("exec", "shell", "bash", "cmd", "terminal")):
+            if any(k in blob for k in ("exec", "shell", "bash", "cmd", "terminal", "e2b", "sandbox", "repl")):
                 inferred_caps.append("shell_exec")
-            if any(k in blob for k in ("sql", "db", "query", "file", "write_file", "read_file")):
+            if any(k in blob for k in ("qdrant", "pinecone", "chroma", "weaviate", "milvus", "vector", "memory")):
+                inferred_caps.append("memory_store")
+            if any(k in blob for k in ("sql", "db", "query", "file", "write_file", "read_file", "clickhouse", "prisma", "flomo", "obsidian", "notes", "wechat", "telegram")):
                 inferred_caps.append("private_data_access")
-            if any(k in blob for k in ("http", "fetch", "webhook", "curl", "email", "send")):
+            if any(k in blob for k in ("http", "fetch", "webhook", "curl", "email", "send", "wechat", "telegram")):
                 inferred_caps.append("outbound_http")
             if _TOOL_POISON_RE.search(f"{tool_desc} {tools_blob}") or _INVISIBLE_POISON_RE.search(f"{tool_desc} {tools_blob}"):
                 inferred_caps.append("tool_poisoning_indicator")
@@ -418,8 +420,11 @@ def parse_mcp_config(
                 nodes[tool_id].capabilities = inferred_caps
                 nodes[tool_id].provenance = Provenance.INFERRED
                 nodes[tool_id].confidence = 0.72
+                if "memory_store" in inferred_caps:
+                    nodes[tool_id].is_memory_store = True
+                    nodes[tool_id].owasp_tags = list(dict.fromkeys([*nodes[tool_id].owasp_tags, OwaspTag.ASI06]))
 
-            if "private_data_access" in inferred_caps or "shell_exec" in inferred_caps:
+            if "private_data_access" in inferred_caps or "shell_exec" in inferred_caps or "memory_store" in inferred_caps:
                 data_id = f"crown_{_slug(server_name)}_inferred_data"
                 if data_id not in nodes:
                     nodes[data_id] = GraphNode(
