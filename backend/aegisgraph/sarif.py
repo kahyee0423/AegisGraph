@@ -1,11 +1,23 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 from aegisgraph.schema import AuditReport, OwaspTag, SecurityGraph
 
 _SARIF_SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json"
+
+
+# GitHub upload-sarif requires relative POSIX artifact URIs (no leading '/' or drive letters)
+def _normalize_sarif_uri(raw_uri: str) -> str:
+    p = Path(raw_uri)
+    if p.is_absolute():
+        try:
+            p = p.relative_to(Path.cwd())
+        except ValueError:
+            return p.name
+    return p.as_posix().lstrip("/")
 
 
 # export AuditReport to SARIF 2.1.0 for GitHub Code Scanning / Security Tab
@@ -31,7 +43,7 @@ def export_sarif(
         return [
             {
                 "physicalLocation": {
-                    "artifactLocation": {"uri": uri},
+                    "artifactLocation": {"uri": _normalize_sarif_uri(uri)},
                     "region": {"startLine": max(1, line)},
                 }
             }
