@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 
 from aegisgraph.cypher import export_cypher
 from aegisgraph.engine import SecurityGraphEngine
-from aegisgraph.nl_extractor import extract_graph_from_nl
+from aegisgraph.nl_extractor import extract_graph_from_nl, screen_graph_mcp03_neural
 from aegisgraph.osv_enricher import enrich_graph_with_osv
 from aegisgraph.parsers.mcp_parser import parse_mcp_config
 from aegisgraph.presets import (
@@ -125,12 +125,14 @@ class ParseMcpRequest(BaseModel):
     config: dict[str, Any]
     graph_name: str = Field(default="MCP Developer Stack Audit", max_length=120)
     enrich_osv: bool = True
+    semantic_mcp03: bool = False
 
 
 class ParseMcpResponse(BaseModel):
     graph: SecurityGraph
     report: AuditReport
     osv_cves: dict[str, list[str]] = Field(default_factory=dict)
+    semantic_mcp03_flagged: list[str] = Field(default_factory=list)
 
 
 class ParseNlRequest(BaseModel):
@@ -190,7 +192,7 @@ def run_audit(graph: SecurityGraph) -> AuditReport:
 
 
 @app.post("/parse/mcp", response_model=ParseMcpResponse)
-async def parse_mcp(req: ParseMcpRequest) -> ParseMcpResponse:
+async def parse_mcp(req: ParseMcpRequest, request: Request) -> ParseMcpResponse:
     try:
         graph = parse_mcp_config(req.config, graph_name=req.graph_name)
     except ValueError as exc:
@@ -200,8 +202,24 @@ async def parse_mcp(req: ParseMcpRequest) -> ParseMcpResponse:
     if req.enrich_osv:
         graph, osv_cves = await enrich_graph_with_osv(graph, enable_live_osv=True)
 
+    semantic_flagged: list[str] = []
+    if req.semantic_mcp03:
+        allowed, retry_after = nl_rate_limiter.check(_extract_client_ip(request))
+        if not allowed:
+            raise HTTPException(
+                status_code=429,
+                detail="Rate limit exceeded for semantic MCP03 screening.",
+                headers={"Retry-After": str(retry_after)},
+            )
+        graph, semantic_flagged = screen_graph_mcp03_neural(graph)
+
     report = SecurityGraphEngine(graph).run_audit()
-    return ParseMcpResponse(graph=graph, report=report, osv_cves=osv_cves)
+    return ParseMcpResponse(
+        graph=graph,
+        report=report,
+        osv_cves=osv_cves,
+        semantic_mcp03_flagged=semantic_flagged,
+    )
 
 
 @app.post("/parse/nl", response_model=ParseNlResponse)

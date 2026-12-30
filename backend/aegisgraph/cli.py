@@ -9,6 +9,7 @@ from typing import Sequence
 
 from aegisgraph.cypher import export_cypher
 from aegisgraph.engine import SecurityGraphEngine
+from aegisgraph.nl_extractor import screen_graph_mcp03_neural
 from aegisgraph.osv_enricher import enrich_graph_with_osv
 from aegisgraph.parsers.code_scanner import scan_python_code
 from aegisgraph.parsers.mcp_parser import parse_mcp_config
@@ -132,6 +133,11 @@ def _run_scan(args: argparse.Namespace) -> int:
     if not args.no_osv:
         graph, osv_cves = asyncio.run(enrich_graph_with_osv(graph, enable_live_osv=True))
 
+    if args.semantic:
+        graph, flagged = screen_graph_mcp03_neural(graph)
+        if flagged:
+            print(_ansi(f"[!] Neural MCP03 Screening Flagged: {', '.join(flagged)} (provenance=inferred)", "1;31"))
+
     report = SecurityGraphEngine(graph).run_audit()
     _print_report(graph, report, osv_cves)
 
@@ -182,6 +188,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-osv",
         action="store_true",
         help="Disable live OSV.dev CVE lookups (100%% offline scan)",
+    )
+    scan_p.add_argument(
+        "--semantic",
+        action="store_true",
+        help="Enable optional Layer 1 neural MCP03 tool-poisoning screening (requires GEMINI_API_KEY)",
     )
     scan_p.add_argument(
         "--fail-on",
