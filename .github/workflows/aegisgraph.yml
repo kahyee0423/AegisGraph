@@ -1,0 +1,47 @@
+name: AegisGraph MCP & Agent Security Audit
+
+on:
+  pull_request:
+    paths:
+      - "**/*mcp*.json"
+      - "**/*claude_desktop_config.json"
+      - "**/*.py"
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  aegisgraph-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install AegisGraph CLI
+        run: pip install ./backend
+
+      - name: Scan MCP configs or Python agent tools
+        id: scan
+        continue-on-error: true
+        run: |
+          TARGET="."
+          if [ -f ".cursor/mcp.json" ]; then TARGET=".cursor/mcp.json";
+          elif [ -f ".vscode/mcp.json" ]; then TARGET=".vscode/mcp.json"; fi
+          aegisgraph scan "$TARGET" --fail-on critical --export-sarif aegisgraph.sarif
+
+      - name: Upload SARIF to GitHub Security Tab
+        if: always() && hashFiles('aegisgraph.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: aegisgraph.sarif
+          category: aegisgraph-mcp-security
+
+      - name: Enforce security gate
+        if: steps.scan.outcome == 'failure'
+        run: exit 1

@@ -13,6 +13,8 @@ from aegisgraph.nl_extractor import screen_graph_mcp03_neural
 from aegisgraph.osv_enricher import enrich_graph_with_osv
 from aegisgraph.parsers.code_scanner import scan_python_code
 from aegisgraph.parsers.mcp_parser import parse_mcp_config
+from aegisgraph.parsers.tools_list_parser import parse_mcp_tools_list
+from aegisgraph.sarif import export_sarif
 from aegisgraph.presets import (
     preset_cursor_dev_stack,
     preset_subprocess_env_leak,
@@ -106,11 +108,15 @@ def _load_graph_from_file(path: Path, max_hops: int) -> SecurityGraph:
 
     if isinstance(data, dict) and ("mcpServers" in data or "servers" in data):
         graph = parse_mcp_config(data, graph_name=f"MCP Audit: {path.name}")
+    elif isinstance(data, dict) and (
+        "tools" in data or (isinstance(data.get("result"), dict) and "tools" in data["result"])
+    ):
+        graph = parse_mcp_tools_list(data, graph_name=f"MCP tools/list Audit: {path.name}")
     elif isinstance(data, dict) and "nodes" in data and "edges" in data:
         graph = SecurityGraph.model_validate(data)
     else:
         raise ValueError(
-            "Unsupported JSON format: expected an mcp.json ('mcpServers') or AegisGraph SecurityGraph."
+            "Unsupported JSON format: expected mcp.json ('mcpServers'/'servers'), MCP 'tools/list', or SecurityGraph."
         )
 
     graph.max_hops = max_hops
@@ -155,6 +161,14 @@ def _run_scan(args: argparse.Namespace) -> int:
         }
         out_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
         print(f"Exported JSON report to {out_path}")
+
+    if args.export_sarif:
+        out_path = Path(args.export_sarif)
+        out_path.write_text(
+            export_sarif(graph, report, artifact_uri=target.as_posix()),
+            encoding="utf-8",
+        )
+        print(f"Exported SARIF 2.1.0 report to {out_path}")
 
     return 1 if _should_fail(report.risk_level, args.fail_on) else 0
 
@@ -215,6 +229,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--export-json",
         metavar="FILE",
         help="Write redacted graph and full AuditReport JSON to FILE",
+    )
+    scan_p.add_argument(
+        "--export-sarif",
+        metavar="FILE",
+        help="Write SARIF 2.1.0 report to FILE for GitHub Code Scanning / Security Tab",
     )
     scan_p.set_defaults(func=_run_scan)
 
