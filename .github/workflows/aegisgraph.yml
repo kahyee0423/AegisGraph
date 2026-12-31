@@ -10,6 +10,7 @@ on:
     branches: [main, master]
 
 permissions:
+  actions: read
   contents: read
   security-events: write
 
@@ -37,7 +38,7 @@ jobs:
 
       - name: Upload SARIF to GitHub Security Tab
         if: always() && hashFiles('aegisgraph.sarif') != ''
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: aegisgraph.sarif
           category: aegisgraph-mcp-security
