@@ -30,18 +30,25 @@ export const aegisApi = {
   loadPreset: (presetId: string) =>
     requestJson<GraphAuditResponse>(`/presets/${presetId}`),
 
-  parseMcp: (config: Record<string, unknown>, graphName?: string) =>
-    requestJson<GraphAuditResponse & { osv_cves: Record<string, string[]> }>(
-      "/parse/mcp",
-      {
-        method: "POST",
-        body: JSON.stringify({
-          config,
-          graph_name: graphName || "MCP Developer Stack Audit",
-          enrich_osv: true,
-        }),
+  parseMcp: (
+    config: Record<string, unknown>,
+    graphName?: string,
+    semanticMcp03 = false
+  ) =>
+    requestJson<
+      GraphAuditResponse & {
+        osv_cves: Record<string, string[]>;
+        semantic_mcp03_flagged?: string[];
       }
-    ),
+    >("/parse/mcp", {
+      method: "POST",
+      body: JSON.stringify({
+        config,
+        graph_name: graphName || "MCP Developer Stack Audit",
+        enrich_osv: true,
+        semantic_mcp03: semanticMcp03,
+      }),
+    }),
 
   parseNl: (description: string, graphName?: string) =>
     requestJson<
@@ -70,6 +77,12 @@ export const aegisApi = {
 
   exportCypher: (graph: SecurityGraph) =>
     requestJson<{ cypher: string }>("/export/cypher", {
+      method: "POST",
+      body: JSON.stringify(graph),
+    }),
+
+  exportSarif: (graph: SecurityGraph) =>
+    requestJson<{ sarif: string }>("/export/sarif", {
       method: "POST",
       body: JSON.stringify(graph),
     }),

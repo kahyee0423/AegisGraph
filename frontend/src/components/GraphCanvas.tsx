@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import {
   Background,
   Controls,
@@ -45,6 +45,13 @@ export function GraphCanvas({
   onSelectEdge,
   onApplyWhatIf,
 }: GraphCanvasProps) {
+  const [attackOnly, setAttackOnly] = useState(false);
+
+  const selectedNode = useMemo(() => {
+    if (!graph || !blastRadius) return null;
+    return graph.nodes.find((n) => n.id === blastRadius.source_node_id) ?? null;
+  }, [graph, blastRadius]);
+
   const { rfNodes, rfEdges } = useMemo(() => {
     if (!graph) return { rfNodes: [] as Node[], rfEdges: [] as Edge[] };
 
@@ -89,7 +96,11 @@ export function GraphCanvas({
       },
     }));
 
-    const rfEdges: Edge[] = graph.edges.map((edge) => {
+    const visibleEdges = attackOnly
+      ? graph.edges.filter((e) => attackEdgeIds.has(e.id) || e.revoked || e.has_hitl_gate)
+      : graph.edges;
+
+    const rfEdges: Edge[] = visibleEdges.map((edge) => {
       const isRevoked = edge.revoked;
       const isHitl = edge.has_hitl_gate;
       const isAttack = !isRevoked && !isHitl && attackEdgeIds.has(edge.id);
@@ -151,7 +162,7 @@ export function GraphCanvas({
     });
 
     return { rfNodes, rfEdges };
-  }, [graph, report, selectedPathIdx, selectedEdge, blastRadius]);
+  }, [graph, report, selectedPathIdx, selectedEdge, blastRadius, attackOnly]);
 
   if (!graph) {
     return (
@@ -187,6 +198,78 @@ export function GraphCanvas({
               >
                 <X className="w-3 h-3" />
               </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Graph View Filter Toggle */}
+      <div className="absolute top-3 right-3 z-10 inline-flex rounded-full border border-slate-800 bg-slate-950/90 p-0.5 text-[11px]">
+        <button
+          onClick={() => setAttackOnly(false)}
+          className={`rounded-full px-2.5 py-0.5 transition ${
+            !attackOnly ? "bg-slate-800 text-slate-100" : "text-slate-400 hover:text-slate-200"
+          }`}
+        >
+          All
+        </button>
+        <button
+          onClick={() => setAttackOnly(true)}
+          className={`rounded-full px-2.5 py-0.5 transition ${
+            attackOnly ? "bg-rose-600/80 text-white" : "text-slate-400 hover:text-slate-200"
+          }`}
+        >
+          Attack Only
+        </button>
+      </div>
+
+      {/* Node Inspector Card */}
+      {selectedNode && blastRadius && (
+        <div className="absolute bottom-14 left-3 z-20 w-72 rounded-xl border border-slate-800 bg-slate-950/95 p-3 shadow-xl space-y-2">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <div className="text-[10px] font-medium text-sky-400">
+                {selectedNode.type} · {selectedNode.provenance} ({Math.round(selectedNode.confidence * 100)}%)
+              </div>
+              <div className="text-xs font-semibold text-slate-100 mt-0.5">
+                {selectedNode.label}
+              </div>
+            </div>
+            <button
+              onClick={onClearBlastRadius}
+              className="text-slate-500 hover:text-slate-200"
+              title="Close inspector"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          {selectedNode.description && (
+            <p className="text-[11px] text-slate-400 line-clamp-2">
+              {selectedNode.description}
+            </p>
+          )}
+          {selectedNode.capabilities.length > 0 && (
+            <div className="flex flex-wrap gap-1">
+              {selectedNode.capabilities.map((cap) => (
+                <span
+                  key={cap}
+                  className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-mono text-slate-300"
+                >
+                  {cap}
+                </span>
+              ))}
+            </div>
+          )}
+          {selectedNode.cves.length > 0 && (
+            <div className="flex flex-wrap gap-1">
+              {selectedNode.cves.map((cve) => (
+                <span
+                  key={cve}
+                  className="rounded bg-red-500/20 px-1.5 py-0.5 text-[10px] font-mono text-red-200"
+                >
+                  {cve}
+                </span>
+              ))}
             </div>
           )}
         </div>

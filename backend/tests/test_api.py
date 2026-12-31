@@ -71,6 +71,10 @@ def test_parse_mcp_and_what_if_and_blast_radius_and_cypher() -> None:
     assert cypher_res.status_code == 200
     assert "MERGE (n:" in cypher_res.json()["cypher"]
 
+    sarif_res = client.post("/export/sarif", json=graph)
+    assert sarif_res.status_code == 200
+    assert '"version": "2.1.0"' in sarif_res.json()["sarif"]
+
 
 def test_parse_nl_fallback() -> None:
     from aegisgraph.api import nl_rate_limiter

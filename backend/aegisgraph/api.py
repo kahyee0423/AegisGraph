@@ -14,6 +14,7 @@ from aegisgraph.engine import SecurityGraphEngine
 from aegisgraph.nl_extractor import extract_graph_from_nl, screen_graph_mcp03_neural
 from aegisgraph.osv_enricher import enrich_graph_with_osv
 from aegisgraph.parsers.mcp_parser import parse_mcp_config
+from aegisgraph.sarif import export_sarif
 from aegisgraph.presets import (
     preset_cursor_dev_stack,
     preset_subprocess_env_leak,
@@ -163,6 +164,10 @@ class CypherExportResponse(BaseModel):
     cypher: str
 
 
+class SarifExportResponse(BaseModel):
+    sarif: str
+
+
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok", "engine": "aegisgraph-networkx"}
@@ -260,3 +265,9 @@ def blast_radius(req: BlastRadiusRequest) -> BlastRadiusResult:
 @app.post("/export/cypher", response_model=CypherExportResponse)
 def export_graph_cypher(graph: SecurityGraph) -> CypherExportResponse:
     return CypherExportResponse(cypher=export_cypher(graph))
+
+
+@app.post("/export/sarif", response_model=SarifExportResponse)
+def export_graph_sarif(graph: SecurityGraph) -> SarifExportResponse:
+    report = SecurityGraphEngine(graph).run_audit()
+    return SarifExportResponse(sarif=export_sarif(graph, report))

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { Check, Code2, Copy, RotateCcw, ShieldCheck, X } from "lucide-react";
+import { Check, Code2, Copy, Download, RotateCcw, ShieldCheck, X } from "lucide-react";
 import type {
   AuditReport,
   BlastRadiusResult,
@@ -17,6 +17,7 @@ interface RightPanelProps {
   onApplyWhatIf: (actions: WhatIfAction[]) => void;
   onResetFixes: () => void;
   onExportCypher: () => Promise<string>;
+  onDownloadSarif: () => Promise<void>;
 }
 
 const RISK_STYLE: Record<AuditReport["risk_level"], string> = {
@@ -35,6 +36,7 @@ export function RightPanel({
   onApplyWhatIf,
   onResetFixes,
   onExportCypher,
+  onDownloadSarif,
 }: RightPanelProps) {
   const [cypherModal, setCypherModal] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -241,13 +243,20 @@ export function RightPanel({
         )}
       </div>
 
-      <div className="p-3 border-t border-slate-800/80">
+      <div className="p-3 border-t border-slate-800/80 grid grid-cols-2 gap-2">
         <button
           onClick={handleOpenCypher}
-          className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/60 hover:bg-slate-800 py-1.5 text-[11px] font-medium text-slate-300 transition"
+          className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/60 hover:bg-slate-800 py-1.5 text-[11px] font-medium text-slate-300 transition"
         >
           <Code2 className="w-3.5 h-3.5 text-sky-400" />
-          Export Cypher
+          Cypher
+        </button>
+        <button
+          onClick={() => void onDownloadSarif()}
+          className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/60 hover:bg-slate-800 py-1.5 text-[11px] font-medium text-slate-300 transition"
+        >
+          <Download className="w-3.5 h-3.5 text-emerald-400" />
+          SARIF
         </button>
       </div>
 

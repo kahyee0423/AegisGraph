@@ -5,6 +5,12 @@ import { GraphCanvas } from "@/components/GraphCanvas";
 import { LeftPanel } from "@/components/LeftPanel";
 import { RightPanel } from "@/components/RightPanel";
 import { aegisApi } from "@/lib/api";
+import {
+  clearAuditHistory,
+  loadAuditHistory,
+  saveAuditSnapshot,
+  type AuditHistoryEntry,
+} from "@/lib/history";
 import type {
   AuditReport,
   BlastRadiusResult,
@@ -16,6 +22,7 @@ import type {
 
 export default function AegisGraphDashboard() {
   const [presets, setPresets] = useState<PresetSummary[]>([]);
+  const [history, setHistory] = useState<AuditHistoryEntry[]>([]);
   const [activePresetId, setActivePresetId] = useState<string | null>(null);
   const [graph, setGraph] = useState<SecurityGraph | null>(null);
   const [report, setReport] = useState<AuditReport | null>(null);
@@ -50,6 +57,7 @@ export default function AegisGraphDashboard() {
   }, []);
 
   useEffect(() => {
+    setHistory(loadAuditHistory());
     aegisApi
       .listPresets()
       .then((list) => {
@@ -67,7 +75,11 @@ export default function AegisGraphDashboard() {
       });
   }, [loadPreset]);
 
-  const handleSubmitMcp = async (redactedConfig: Record<string, unknown>) => {
+  const handleSubmitMcp = async (
+    redactedConfig: Record<string, unknown>,
+    _redactedCount: number,
+    semanticMcp03: boolean
+  ) => {
     setLoading(true);
     setError(null);
     setActivePresetId(null);
@@ -76,9 +88,14 @@ export default function AegisGraphDashboard() {
     setBlastRadius(null);
     setExtractionBadge(null);
     try {
-      const data = await aegisApi.parseMcp(redactedConfig);
+      const data = await aegisApi.parseMcp(
+        redactedConfig,
+        undefined,
+        semanticMcp03
+      );
       setGraph(data.graph);
       setReport(data.report);
+      setHistory(saveAuditSnapshot(data.graph, data.report));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to parse MCP config.");
     } finally {
@@ -98,11 +115,26 @@ export default function AegisGraphDashboard() {
       setGraph(data.graph);
       setReport(data.report);
       setExtractionBadge(data.extraction_mode);
+      setHistory(saveAuditSnapshot(data.graph, data.report));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to extract architecture.");
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleRestoreHistory = (entry: AuditHistoryEntry) => {
+    setActivePresetId(null);
+    setSelectedPathIdx(null);
+    setSelectedEdge(null);
+    setBlastRadius(null);
+    setGraph(entry.graph);
+    setReport(entry.report);
+  };
+
+  const handleClearHistory = () => {
+    clearAuditHistory();
+    setHistory([]);
   };
 
   const handleApplyWhatIf = async (actions: WhatIfAction[]) => {
@@ -146,6 +178,22 @@ export default function AegisGraphDashboard() {
     return res.cypher;
   };
 
+  const handleDownloadSarif = async (): Promise<void> => {
+    if (!graph) return;
+    try {
+      const res = await aegisApi.exportSarif(graph);
+      const blob = new Blob([res.sarif], { type: "application/sarif+json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "aegisgraph.sarif";
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to export SARIF.");
+    }
+  };
+
   const hasActiveFixes = Boolean(
     graph?.edges.some((e) => e.revoked || e.has_hitl_gate)
   );
@@ -179,10 +227,13 @@ export default function AegisGraphDashboard() {
       <div className="flex-1 flex min-h-0">
         <LeftPanel
           presets={presets}
+          history={history}
           activePresetId={activePresetId}
           loading={loading}
           extractionBadge={extractionBadge}
           onLoadPreset={loadPreset}
+          onRestoreHistory={handleRestoreHistory}
+          onClearHistory={handleClearHistory}
           onSubmitMcp={handleSubmitMcp}
           onSubmitNl={handleSubmitNl}
         />
@@ -208,6 +259,7 @@ export default function AegisGraphDashboard() {
           onApplyWhatIf={handleApplyWhatIf}
           onResetFixes={handleResetFixes}
           onExportCypher={handleExportCypher}
+          onDownloadSarif={handleDownloadSarif}
         />
       </div>
     </main>
