@@ -103,7 +103,7 @@ def _load_graph_from_file(path: Path, max_hops: int) -> SecurityGraph:
         graph.max_hops = max_hops
         return graph
 
-    raw_text = path.read_text(encoding="utf-8")
+    raw_text = path.read_text(encoding="utf-8-sig")
     data = json.loads(raw_text)
 
     if isinstance(data, dict) and ("mcpServers" in data or "servers" in data):

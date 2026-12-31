@@ -82,3 +82,19 @@ def test_cli_preset_command() -> None:
     assert main(["preset", "list"]) == 0
     assert main(["preset", "support-ops-trifecta", "--fail-on", "none"]) == 0
     assert main(["preset", "support-ops-trifecta", "--fail-on", "critical"]) == 1
+
+
+def test_cli_scan_handles_utf8_bom_mcp_json(tmp_path: Path) -> None:
+    bom_file = tmp_path / "mcp.json"
+    bom_file.write_bytes(
+        b"\xef\xbb\xbf"
+        + json.dumps(
+            {
+                "mcpServers": {
+                    "postgres": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-postgres"]},
+                    "fetch": {"command": "uvx", "args": ["mcp-server-fetch"]},
+                }
+            }
+        ).encode("utf-8")
+    )
+    assert main(["scan", str(bom_file), "--no-osv", "--fail-on", "critical"]) == 1
