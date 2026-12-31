@@ -71,7 +71,8 @@ npm run dev
 
 ---
 
-## Deployment
+## Deployment & CI/CD
+* **GitHub Actions (PR Security Gate + Security Tab):** Ready-to-use workflow in [.github/workflows/aegisgraph.yml](.github/workflows/aegisgraph.yml) — scans `*mcp*.json` and Python `@tool` files on every PR and uploads SARIF 2.1.0 to GitHub Code Scanning.
 * **Backend (GCP Cloud Run):** Build directly from `backend/Dockerfile` and set `ALLOWED_ORIGINS` (and optionally `GEMINI_API_KEY`).
 * **Frontend (Vercel):** Deploy `frontend/` with `NEXT_PUBLIC_API_URL` pointing to your Cloud Run URL.
 
