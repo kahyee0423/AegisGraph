@@ -14,6 +14,7 @@ from aegisgraph.osv_enricher import enrich_graph_with_osv
 from aegisgraph.parsers.code_scanner import scan_python_code
 from aegisgraph.parsers.mcp_parser import parse_mcp_config
 from aegisgraph.parsers.tools_list_parser import parse_mcp_tools_list
+from aegisgraph.policy import AegisPolicy, apply_policy_to_graph, load_policy
 from aegisgraph.remediation import generate_remediation_patches
 from aegisgraph.sarif import export_sarif
 from aegisgraph.presets import (
@@ -98,9 +99,13 @@ def _should_fail(risk_level: str, fail_on: str) -> bool:
     return _RISK_ORDER.get(risk_level.lower(), 0) >= _RISK_ORDER.get(fail_on.lower(), 4)
 
 
-def _load_graph_from_file(path: Path, max_hops: int) -> SecurityGraph:
+def _load_graph_from_file(
+    path: Path, max_hops: int, policy: AegisPolicy | None = None
+) -> SecurityGraph:
     if path.is_dir() or path.suffix == ".py":
-        graph = scan_python_code(path)
+        graph = scan_python_code(
+            path, ignore_paths=policy.ignore_paths if policy else None
+        )
         graph.max_hops = max_hops
         return graph
 
@@ -130,11 +135,18 @@ def _run_scan(args: argparse.Namespace) -> int:
         print(f"Error: file not found: {target}", file=sys.stderr)
         return 2
 
+    policy_path = Path(args.policy) if args.policy else None
+    policy, loaded_from = load_policy(target, explicit_path=policy_path)
+
     try:
-        graph = _load_graph_from_file(target, max_hops=args.max_hops)
+        graph = _load_graph_from_file(target, max_hops=args.max_hops, policy=policy)
     except Exception as exc:
         print(f"Error parsing {target}: {exc}", file=sys.stderr)
         return 2
+
+    graph = apply_policy_to_graph(graph, policy)
+    if loaded_from:
+        print(f"Loaded policy: {loaded_from}")
 
     osv_cves: dict[str, list[str]] = {}
     if not args.no_osv:
@@ -182,7 +194,8 @@ def _run_scan(args: argparse.Namespace) -> int:
         )
         print(f"Exported SARIF 2.1.0 report to {out_path}")
 
-    return 1 if _should_fail(report.risk_level, args.fail_on) else 0
+    effective_fail_on = args.fail_on if args.fail_on is not None else (policy.fail_on or "critical")
+    return 1 if _should_fail(report.risk_level, effective_fail_on) else 0
 
 
 def _run_preset(args: argparse.Namespace) -> int:
@@ -228,8 +241,13 @@ def build_parser() -> argparse.ArgumentParser:
     scan_p.add_argument(
         "--fail-on",
         choices=["none", "low", "medium", "high", "critical"],
-        default="critical",
-        help="Exit with code 1 if risk level meets or exceeds threshold (default: critical)",
+        default=None,
+        help="Exit with code 1 if risk level meets or exceeds threshold (default: policy or critical)",
+    )
+    scan_p.add_argument(
+        "--policy",
+        metavar="FILE",
+        help="Path to .aegisgraph.yml policy file (auto-discovered in target/repo root if omitted)",
     )
     scan_p.add_argument(
         "--max-hops",

@@ -4,6 +4,7 @@ import ast
 import re
 from pathlib import Path
 
+from aegisgraph.policy import path_is_ignored
 from aegisgraph.schema import (
     EdgeType,
     EntityType,
@@ -138,20 +139,28 @@ def _collect_registered_tool_names(tree: ast.AST) -> set[str]:
     return names
 
 
-def _iter_python_files(target: Path) -> list[Path]:
+def _iter_python_files(target: Path, ignore_paths: list[str] | None = None) -> list[Path]:
     if target.is_file():
         return [target] if target.suffix == ".py" else []
     files: list[Path] = []
+    patterns = ignore_paths or []
     for p in target.rglob("*.py"):
         if any(part in _SKIP_DIRS for part in p.parts):
+            continue
+        if path_is_ignored(p, target, patterns):
             continue
         files.append(p)
     return sorted(files)
 
 
 # static AST scan for @tool / @mcp.tool / @function_tool definitions in Python agent repos
-def scan_python_code(target: Path, *, graph_name: str | None = None) -> SecurityGraph:
-    py_files = _iter_python_files(target)
+def scan_python_code(
+    target: Path,
+    *,
+    graph_name: str | None = None,
+    ignore_paths: list[str] | None = None,
+) -> SecurityGraph:
+    py_files = _iter_python_files(target, ignore_paths=ignore_paths)
     nodes: dict[str, GraphNode] = {}
     edges: list[GraphEdge] = []
     seen_edge_ids: set[str] = set()

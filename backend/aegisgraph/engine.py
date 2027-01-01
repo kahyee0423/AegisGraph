@@ -187,6 +187,8 @@ class SecurityGraphEngine:
         for node in self.graph.nodes:
             if node.type != EntityType.AGENT:
                 continue
+            if node.metadata.get("allow_trifecta"):
+                continue
             if node.id not in self._nx:
                 continue
 
