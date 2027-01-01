@@ -321,6 +321,7 @@ class SecurityGraphEngine:
                                 if e.mutable
                             )
                 if cut_edges:
+                    cut_edges.sort(key=lambda e: e.id)
                     edge_ids = [e.id for e in cut_edges]
                     edge_labels = [self._format_edge_label(e) for e in cut_edges]
                     recommendations.append(
@@ -371,14 +372,17 @@ class SecurityGraphEngine:
                     ):
                         cut_nodes.append(node)
                 if cut_nodes:
-                    # map cut nodes to their mutable outgoing/incoming edges for 1-click What-If
-                    affected_edges = [
-                        e
-                        for e in self.graph.edges
-                        if e.is_active_for_autonomous_attack
-                        and e.mutable
-                        and (e.source in {n.id for n in cut_nodes} or e.target in {n.id for n in cut_nodes})
-                    ]
+                    cut_nodes.sort(key=lambda n: n.id)
+                    affected_edges = sorted(
+                        (
+                            e
+                            for e in self.graph.edges
+                            if e.is_active_for_autonomous_attack
+                            and e.mutable
+                            and (e.source in {n.id for n in cut_nodes} or e.target in {n.id for n in cut_nodes})
+                        ),
+                        key=lambda e: e.id,
+                    )
                     node_names = ", ".join(f"`{n.label}`" for n in cut_nodes)
                     recommendations.append(
                         ChokepointRecommendation(
