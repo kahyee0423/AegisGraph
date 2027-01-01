@@ -14,6 +14,7 @@ from aegisgraph.engine import SecurityGraphEngine
 from aegisgraph.nl_extractor import extract_graph_from_nl, screen_graph_mcp03_neural
 from aegisgraph.osv_enricher import enrich_graph_with_osv
 from aegisgraph.parsers.mcp_parser import parse_mcp_config
+from aegisgraph.remediation import RemediationPatch, generate_remediation_patches
 from aegisgraph.sarif import export_sarif
 from aegisgraph.presets import (
     preset_cursor_dev_stack,
@@ -271,3 +272,9 @@ def export_graph_cypher(graph: SecurityGraph) -> CypherExportResponse:
 def export_graph_sarif(graph: SecurityGraph) -> SarifExportResponse:
     report = SecurityGraphEngine(graph).run_audit()
     return SarifExportResponse(sarif=export_sarif(graph, report))
+
+
+@app.post("/remediate", response_model=list[RemediationPatch])
+def remediate_graph(graph: SecurityGraph) -> list[RemediationPatch]:
+    report = SecurityGraphEngine(graph).run_audit()
+    return generate_remediation_patches(graph, report)

@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from aegisgraph.remediation import generate_remediation_patches
 from aegisgraph.schema import AuditReport, OwaspTag, SecurityGraph
 
 _SARIF_SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json"
@@ -49,6 +50,13 @@ def export_sarif(
             }
         ]
 
+    patches = generate_remediation_patches(graph, report)
+    min_cut_fixes = [
+        {"description": {"text": f"{p.title}\n\n{p.diff}"}}
+        for p in patches
+        if p.id in {"fix_min_cut_policy"} or p.id.startswith(("fix_fs_scope_", "fix_docker_"))
+    ]
+
     for tf in report.lethal_trifectas:
         _add_rule(
             "AEGIS-TRIFECTA",
@@ -61,14 +69,15 @@ def export_sarif(
             if report.chokepoints
             else ""
         )
-        results.append(
-            {
-                "ruleId": "AEGIS-TRIFECTA",
-                "level": "error",
-                "message": {"text": f"{tf.summary}{fix_hint}"},
-                "locations": _loc(artifact_uri),
-            }
-        )
+        entry: dict[str, Any] = {
+            "ruleId": "AEGIS-TRIFECTA",
+            "level": "error",
+            "message": {"text": f"{tf.summary}{fix_hint}"},
+            "locations": _loc(artifact_uri),
+        }
+        if min_cut_fixes:
+            entry["fixes"] = min_cut_fixes
+        results.append(entry)
 
     for node in graph.nodes:
         file_uri = str(node.metadata.get("file") or artifact_uri)

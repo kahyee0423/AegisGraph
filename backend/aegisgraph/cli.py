@@ -14,6 +14,7 @@ from aegisgraph.osv_enricher import enrich_graph_with_osv
 from aegisgraph.parsers.code_scanner import scan_python_code
 from aegisgraph.parsers.mcp_parser import parse_mcp_config
 from aegisgraph.parsers.tools_list_parser import parse_mcp_tools_list
+from aegisgraph.remediation import generate_remediation_patches
 from aegisgraph.sarif import export_sarif
 from aegisgraph.presets import (
     preset_cursor_dev_stack,
@@ -147,6 +148,17 @@ def _run_scan(args: argparse.Namespace) -> int:
     report = SecurityGraphEngine(graph).run_audit()
     _print_report(graph, report, osv_cves)
 
+    if args.fix:
+        patches = generate_remediation_patches(graph, report)
+        if patches:
+            print(_ansi(f"[+] AUTO-FIX REMEDIATION PATCHES ({len(patches)})", "1;32"))
+            for patch in patches:
+                print(f"\n# {patch.title} ({patch.target_file})")
+                print(patch.diff.rstrip())
+            print("")
+        else:
+            print("No remediation patches needed.\n")
+
     if args.export_cypher:
         out_path = Path(args.export_cypher)
         out_path.write_text(export_cypher(graph), encoding="utf-8")
@@ -207,6 +219,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--semantic",
         action="store_true",
         help="Enable optional Layer 1 neural MCP03 tool-poisoning screening (requires GEMINI_API_KEY)",
+    )
+    scan_p.add_argument(
+        "--fix",
+        action="store_true",
+        help="Print deterministic Git Diff remediation patches for detected findings",
     )
     scan_p.add_argument(
         "--fail-on",

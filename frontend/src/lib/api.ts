@@ -86,4 +86,13 @@ export const aegisApi = {
       method: "POST",
       body: JSON.stringify(graph),
     }),
+
+  getRemediationPatches: (graph: SecurityGraph) =>
+    requestJson<{ id: string; title: string; target_file: string; diff: string }[]>(
+      "/remediate",
+      {
+        method: "POST",
+        body: JSON.stringify(graph),
+      }
+    ),
 };

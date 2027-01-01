@@ -194,6 +194,15 @@ export default function AegisGraphDashboard() {
     }
   };
 
+  const handleExportPatches = async (): Promise<string> => {
+    if (!graph) return "";
+    const patches = await aegisApi.getRemediationPatches(graph);
+    if (patches.length === 0) return "# No remediation patches needed.";
+    return patches
+      .map((p) => `# ${p.title} (${p.target_file})\n${p.diff.trim()}`)
+      .join("\n\n");
+  };
+
   const hasActiveFixes = Boolean(
     graph?.edges.some((e) => e.revoked || e.has_hitl_gate)
   );
@@ -260,6 +269,7 @@ export default function AegisGraphDashboard() {
           onResetFixes={handleResetFixes}
           onExportCypher={handleExportCypher}
           onDownloadSarif={handleDownloadSarif}
+          onExportPatches={handleExportPatches}
         />
       </div>
     </main>
