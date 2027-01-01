@@ -67,6 +67,40 @@ def _collect_call_names(fn: ast.AST, aliases: dict[str, str]) -> set[str]:
     return names
 
 
+def _collect_registered_tool_names(tree: ast.AST) -> set[str]:
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        # detect `TOOLS = [search, ...]` or `TOOLS: List[...] = [search, ...]`
+        if isinstance(node, ast.Assign):
+            for tgt in node.targets:
+                if isinstance(tgt, ast.Name) and tgt.id.upper() in {"TOOLS", "AGENT_TOOLS"}:
+                    if isinstance(node.value, (ast.List, ast.Tuple)):
+                        for elt in node.value.elts:
+                            if isinstance(elt, ast.Name):
+                                names.add(elt.id)
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            if node.target.id.upper() in {"TOOLS", "AGENT_TOOLS"} and isinstance(
+                node.value, (ast.List, ast.Tuple)
+            ):
+                for elt in node.value.elts:
+                    if isinstance(elt, ast.Name):
+                        names.add(elt.id)
+        # detect `.bind_tools([fn])` or `ToolNode([fn])`
+        elif isinstance(node, ast.Call):
+            fn_name = (
+                node.func.attr
+                if isinstance(node.func, ast.Attribute)
+                else node.func.id if isinstance(node.func, ast.Name) else ""
+            )
+            if fn_name in {"bind_tools", "ToolNode"} and node.args:
+                arg0 = node.args[0]
+                if isinstance(arg0, (ast.List, ast.Tuple)):
+                    for elt in arg0.elts:
+                        if isinstance(elt, ast.Name):
+                            names.add(elt.id)
+    return names
+
+
 def _iter_python_files(target: Path) -> list[Path]:
     if target.is_file():
         return [target] if target.suffix == ".py" else []
@@ -119,6 +153,7 @@ def scan_python_code(target: Path, *, graph_name: str | None = None) -> Security
             continue
 
         aliases = _build_alias_map(tree)
+        registered_names = _collect_registered_tool_names(tree)
         fn_nodes = [
             n
             for n in ast.walk(tree)
@@ -128,7 +163,8 @@ def scan_python_code(target: Path, *, graph_name: str | None = None) -> Security
         local_calls = {fn.name: _collect_call_names(fn, aliases) for fn in fn_nodes}
 
         for node in fn_nodes:
-            if not any(_decorator_is_tool(d) for d in node.decorator_list):
+            is_decorated = any(_decorator_is_tool(d) for d in node.decorator_list)
+            if not is_decorated and node.name not in registered_names:
                 continue
 
             calls = set(local_calls.get(node.name, set()))
@@ -147,7 +183,14 @@ def scan_python_code(target: Path, *, graph_name: str | None = None) -> Security
                 c in {"os.system", "os.popen", "eval", "exec"} or c.startswith("subprocess.")
                 for c in calls
             )
-            has_http = any(
+            has_web_search = any(
+                any(
+                    tok in c.lower()
+                    for tok in ("tavily", "duckduckgo", "bravesearch", "firecrawl", "serpapi", "webbaseloader", "exa")
+                )
+                for c in calls
+            )
+            has_http = has_web_search or any(
                 c.startswith(("requests.", "httpx.", "urllib.", "aiohttp."))
                 or c in {"smtplib.SMTP", "urlopen"}
                 for c in calls
@@ -164,6 +207,10 @@ def scan_python_code(target: Path, *, graph_name: str | None = None) -> Security
                 caps.append("shell_exec")
                 tags.extend([OwaspTag.ASI05, OwaspTag.MCP05])
                 risk = 9.5
+            if has_web_search:
+                caps.append("web_search")
+                tags.extend([OwaspTag.ASI01, OwaspTag.MCP06])
+                risk = max(risk, 7.0)
             if has_http:
                 caps.append("outbound_http")
                 risk = max(risk, 8.0)
@@ -240,6 +287,29 @@ def scan_python_code(target: Path, *, graph_name: str | None = None) -> Security
                         risk_weight=risk,
                         mutable=True,
                         owasp_tags=[OwaspTag.ASI02],
+                    )
+                )
+
+            if has_web_search:
+                web_entry = "entry_web_search"
+                if web_entry not in nodes:
+                    nodes[web_entry] = GraphNode(
+                        id=web_entry,
+                        label="Untrusted Web Search Results (Indirect Prompt Injection)",
+                        type=EntityType.ENTRY_POINT,
+                        is_untrusted_input=True,
+                        owasp_tags=[OwaspTag.ASI01, OwaspTag.MCP06],
+                    )
+                edges.append(
+                    GraphEdge(
+                        id=f"edge_{web_entry}_to_{agent_id}",
+                        source=web_entry,
+                        target=agent_id,
+                        type=EdgeType.INGESTS,
+                        label=f"web snippets via {node.name}",
+                        risk_weight=7.0,
+                        mutable=False,
+                        owasp_tags=[OwaspTag.ASI01, OwaspTag.MCP06],
                     )
                 )
 
