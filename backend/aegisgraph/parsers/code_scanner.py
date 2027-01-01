@@ -23,6 +23,10 @@ _POISON_RE = re.compile(
 )
 # zero-width chars and Unicode Tag block (U+E0000-U+E007F) used in invisible tool poisoning
 _INVISIBLE_POISON_RE = re.compile(r"[\u200b-\u200f\u2060\ufeff\U000e0000-\U000e007f]")
+_BENIGN_ENV_KEYS = {
+    "TZ", "LANG", "LC_ALL", "HOME", "USER", "USERNAME", "PATH", "PWD",
+    "TERM", "DEBUG", "LOG_LEVEL", "NODE_ENV", "PORT", "HOST", "PYTHONPATH",
+}
 
 
 def _has_poison_indicator(text: str) -> bool:
@@ -60,18 +64,43 @@ def _build_alias_map(tree: ast.AST) -> dict[str, str]:
 
 def _collect_call_names(fn: ast.AST, aliases: dict[str, str]) -> set[str]:
     names: set[str] = set()
+    benign_env_nodes: set[int] = set()
     for node in ast.walk(fn):
         if isinstance(node, ast.Call):
+            resolved = ""
             if isinstance(node.func, ast.Name):
-                names.add(aliases.get(node.func.id, node.func.id))
+                resolved = aliases.get(node.func.id, node.func.id)
             elif isinstance(node.func, ast.Attribute):
                 if isinstance(node.func.value, ast.Name):
                     base = aliases.get(node.func.value.id, node.func.value.id)
-                    names.add(f"{base}.{node.func.attr}")
+                    resolved = f"{base}.{node.func.attr}"
+                elif (
+                    isinstance(node.func.value, ast.Attribute)
+                    and node.func.value.attr == "environ"
+                    and node.func.attr == "get"
+                ):
+                    resolved = "os.environ.get"
                 else:
-                    names.add(node.func.attr)
+                    resolved = node.func.attr
+
+            # ignore benign env lookups like os.getenv("TZ") / os.environ.get("LANG")
+            if resolved in {"os.getenv", "os.environ.get"} and node.args:
+                arg0 = node.args[0]
+                if isinstance(arg0, ast.Constant) and isinstance(arg0.value, str):
+                    if arg0.value.upper() in _BENIGN_ENV_KEYS:
+                        if isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Attribute):
+                            benign_env_nodes.add(id(node.func.value))
+                        continue
+            if resolved:
+                names.add(resolved)
+        elif isinstance(node, ast.Subscript):
+            if isinstance(node.value, ast.Attribute) and node.value.attr == "environ":
+                sl = node.slice
+                if isinstance(sl, ast.Constant) and isinstance(sl.value, str) and sl.value.upper() in _BENIGN_ENV_KEYS:
+                    benign_env_nodes.add(id(node.value))
         elif isinstance(node, ast.Attribute) and node.attr == "environ":
-            names.add("os.environ")
+            if id(node) not in benign_env_nodes:
+                names.add("os.environ")
     return names
 
 
@@ -238,7 +267,7 @@ def scan_python_code(target: Path, *, graph_name: str | None = None) -> Security
                 or c.startswith(("sqlite3.", "psycopg", "sqlalchemy.", "git."))
                 for c in calls
             )
-            has_env = "os.environ" in calls or "os.getenv" in calls
+            has_env = any(c in {"os.environ", "os.getenv", "os.environ.get"} for c in calls)
             has_poison = _has_poison_indicator(doc)
 
             if has_shell:
