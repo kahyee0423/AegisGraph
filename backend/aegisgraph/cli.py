@@ -14,6 +14,7 @@ from aegisgraph.osv_enricher import enrich_graph_with_osv
 from aegisgraph.parsers.code_scanner import scan_python_code
 from aegisgraph.parsers.mcp_parser import parse_mcp_config
 from aegisgraph.parsers.tools_list_parser import parse_mcp_tools_list
+from aegisgraph.parsers.ts_scanner import scan_ts_code
 from aegisgraph.policy import AegisPolicy, apply_policy_to_graph, load_policy
 from aegisgraph.remediation import generate_remediation_patches
 from aegisgraph.sarif import export_sarif
@@ -99,13 +100,50 @@ def _should_fail(risk_level: str, fail_on: str) -> bool:
     return _RISK_ORDER.get(risk_level.lower(), 0) >= _RISK_ORDER.get(fail_on.lower(), 4)
 
 
+def _merge_graphs(base: SecurityGraph, extra: SecurityGraph) -> SecurityGraph:
+    nodes_by_id = {n.id: n for n in base.nodes}
+    for n in extra.nodes:
+        if n.id not in nodes_by_id:
+            nodes_by_id[n.id] = n
+    edges_by_id = {e.id: e for e in base.edges}
+    for e in extra.edges:
+        if e.id not in edges_by_id:
+            edges_by_id[e.id] = e
+    return SecurityGraph(
+        name=base.name,
+        description=base.description,
+        nodes=list(nodes_by_id.values()),
+        edges=list(edges_by_id.values()),
+        max_hops=base.max_hops,
+    )
+
+
 def _load_graph_from_file(
     path: Path, max_hops: int, policy: AegisPolicy | None = None
 ) -> SecurityGraph:
-    if path.is_dir() or path.suffix == ".py":
-        graph = scan_python_code(
-            path, ignore_paths=policy.ignore_paths if policy else None
-        )
+    ignore = policy.ignore_paths if policy else None
+    if path.suffix.lower() in {".ts", ".tsx", ".js", ".mjs", ".cjs"}:
+        graph = scan_ts_code(path, ignore_paths=ignore)
+        graph.max_hops = max_hops
+        return graph
+
+    if path.suffix == ".py":
+        graph = scan_python_code(path, ignore_paths=ignore)
+        graph.max_hops = max_hops
+        return graph
+
+    if path.is_dir():
+        py_graph = scan_python_code(path, ignore_paths=ignore)
+        ts_graph = scan_ts_code(path, ignore_paths=ignore)
+        has_ts_tools = any(n.type.value == "Tool" for n in ts_graph.nodes)
+        has_py_tools = any(n.type.value == "Tool" for n in py_graph.nodes)
+        if has_ts_tools and not has_py_tools:
+            graph = ts_graph
+        elif has_ts_tools and has_py_tools:
+            graph = _merge_graphs(py_graph, ts_graph)
+            graph.name = f"Polyglot Code Audit: {path.name}"
+        else:
+            graph = py_graph
         graph.max_hops = max_hops
         return graph
 
