@@ -117,6 +117,12 @@ def scan_python_code(target: Path, *, graph_name: str | None = None) -> Security
     py_files = _iter_python_files(target)
     nodes: dict[str, GraphNode] = {}
     edges: list[GraphEdge] = []
+    seen_edge_ids: set[str] = set()
+
+    def _add_edge(edge: GraphEdge) -> None:
+        if edge.id not in seen_edge_ids:
+            seen_edge_ids.add(edge.id)
+            edges.append(edge)
 
     agent_id = "agent_code_host"
     nodes[agent_id] = GraphNode(
@@ -133,7 +139,7 @@ def scan_python_code(target: Path, *, graph_name: str | None = None) -> Security
         is_untrusted_input=True,
         provenance=Provenance.DETERMINISTIC,
     )
-    edges.append(
+    _add_edge(
         GraphEdge(
             id="edge_code_entry",
             source=entry_id,
@@ -236,7 +242,7 @@ def scan_python_code(target: Path, *, graph_name: str | None = None) -> Security
                     "description": doc[:1000],
                 },
             )
-            edges.append(
+            _add_edge(
                 GraphEdge(
                     id=f"edge_invokes_{tool_id}",
                     source=agent_id,
@@ -259,7 +265,7 @@ def scan_python_code(target: Path, *, graph_name: str | None = None) -> Security
                         is_private_data=True,
                         owasp_tags=[OwaspTag.MCP01, OwaspTag.ASI03],
                     )
-                edges.append(
+                _add_edge(
                     GraphEdge(
                         id=f"edge_{tool_id}_env",
                         source=tool_id,
@@ -281,7 +287,7 @@ def scan_python_code(target: Path, *, graph_name: str | None = None) -> Security
                         type=EntityType.CROWN_JEWEL,
                         is_private_data=True,
                     )
-                edges.append(
+                _add_edge(
                     GraphEdge(
                         id=f"edge_{tool_id}_data",
                         source=tool_id,
@@ -304,7 +310,7 @@ def scan_python_code(target: Path, *, graph_name: str | None = None) -> Security
                         is_untrusted_input=True,
                         owasp_tags=[OwaspTag.ASI01, OwaspTag.MCP06],
                     )
-                edges.append(
+                _add_edge(
                     GraphEdge(
                         id=f"edge_{web_entry}_to_{agent_id}",
                         source=web_entry,
@@ -327,7 +333,7 @@ def scan_python_code(target: Path, *, graph_name: str | None = None) -> Security
                         is_private_data=False,
                         is_exfiltration_sink=True,
                     )
-                edges.append(
+                _add_edge(
                     GraphEdge(
                         id=f"edge_{tool_id}_exfil",
                         source=tool_id,
