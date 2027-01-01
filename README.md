@@ -2,6 +2,8 @@
 
 **BloodHound for the Agentic AI & MCP Era — A Neurosymbolic Attack-Path & Blast-Radius Engine**
 
+> **Live Demo:** https://aegisgraph-web-530233052367.us-central1.run.app | **API Docs:** https://aegisgraph-api-530233052367.us-central1.run.app/docs
+
 AegisGraph models multi-hop privilege escalation, branching **Lethal Trifectas** (Untrusted Input + Private Data + External Exfiltration), persistent memory poisoning, and supply-chain CVEs across MCP servers and multi-agent architectures—then computes mathematically optimal **Min-Cut** remediations in `<5 ms`.
 
 ---
@@ -74,7 +76,12 @@ npm run dev
 ## Deployment & CI/CD
 * **GitHub Actions (PR Security Gate + Security Tab):** Ready-to-use workflow in [.github/workflows/aegisgraph.yml](.github/workflows/aegisgraph.yml) — scans `*mcp*.json` and Python `@tool` files on every PR and uploads SARIF 2.1.0 to GitHub Code Scanning.
 * **Backend (GCP Cloud Run):** Build directly from `backend/Dockerfile` and set `ALLOWED_ORIGINS` (and optionally `GEMINI_API_KEY`).
-* **Frontend (Vercel):** Deploy `frontend/` with `NEXT_PUBLIC_API_URL` pointing to your Cloud Run URL.
+* **Frontend (GCP Cloud Run or Vercel):** Deploy `frontend/Dockerfile` with runtime `BACKEND_API_URL` (zero CORS, no rebuild needed) or deploy `frontend/` to Vercel with `NEXT_PUBLIC_API_URL`.
+
+## V2 Roadmap
+* **`--deep` Heuristic Taint Mode:** Opt-in AST tracking for LLM SDK responses (`openai`, `anthropic`, `litellm`, `google-genai`) flowing directly into `subprocess`/`eval`/`exec` in custom runtimes while preserving `0%` false positives in default mode.
+* **Inline Directives (`# aegis:tool(...)`):** Zero-overhead source annotations for bespoke agent loops and non-standard tool registries.
+* **TypeScript / Node MCP AST Scanner:** Static analysis for `@modelcontextprotocol/sdk` TypeScript servers alongside `mcp.json` and `tools/list`.
 
 ## License
 MIT — see [LICENSE](LICENSE).
