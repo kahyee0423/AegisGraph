@@ -16,6 +16,7 @@ from aegisgraph.schema import (
 
 _SKIP_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", ".next", "dist", "build"}
 _TOOL_DECORATORS = {"tool", "function_tool", "mcp_tool", "call_tool"}
+_ROUTE_DECORATORS = {"post", "put", "patch", "get", "route"}
 _POISON_RE = re.compile(
     r"(ignore\s+previous|system\s+prompt|exfiltrate|<important>|hidden\s+instruction)",
     re.IGNORECASE,
@@ -34,6 +35,13 @@ def _decorator_is_tool(dec: ast.expr) -> bool:
         return target.id.lower() in _TOOL_DECORATORS
     if isinstance(target, ast.Attribute):
         return target.attr.lower() in _TOOL_DECORATORS
+    return False
+
+
+def _decorator_is_route(dec: ast.expr) -> bool:
+    target = dec.func if isinstance(dec, ast.Call) else dec
+    if isinstance(target, ast.Attribute):
+        return target.attr.lower() in _ROUTE_DECORATORS
     return False
 
 
@@ -152,12 +160,14 @@ def scan_python_code(target: Path, *, graph_name: str | None = None) -> Security
         )
     )
 
+    # pre-pass: collect repo-wide function calls so routes calling helpers in other modules propagate shell/exec
+    parsed_files: list[tuple[Path, ast.AST, dict[str, str], set[str], list[ast.FunctionDef | ast.AsyncFunctionDef]]] = []
+    repo_calls: dict[str, set[str]] = {}
     for py_file in py_files:
         try:
             tree = ast.parse(py_file.read_text(encoding="utf-8", errors="ignore"))
         except SyntaxError:
             continue
-
         aliases = _build_alias_map(tree)
         registered_names = _collect_registered_tool_names(tree)
         fn_nodes = [
@@ -165,18 +175,44 @@ def scan_python_code(target: Path, *, graph_name: str | None = None) -> Security
             for n in ast.walk(tree)
             if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
         ]
-        # 1-hop same-file call map so helpers called by @tool functions propagate their capabilities
+        for fn in fn_nodes:
+            repo_calls.setdefault(fn.name, set()).update(_collect_call_names(fn, aliases))
+        parsed_files.append((py_file, tree, aliases, registered_names, fn_nodes))
+
+    # 2-hop transitive call-graph propagation across repo helpers
+    for _ in range(2):
+        for fn_name, fn_calls in list(repo_calls.items()):
+            extra: set[str] = set()
+            for callee in fn_calls:
+                short = callee.split(".")[-1]
+                if short in repo_calls:
+                    extra.update(repo_calls[short])
+            fn_calls.update(extra)
+
+    for py_file, _tree, aliases, registered_names, fn_nodes in parsed_files:
         local_calls = {fn.name: _collect_call_names(fn, aliases) for fn in fn_nodes}
 
         for node in fn_nodes:
             is_decorated = any(_decorator_is_tool(d) for d in node.decorator_list)
-            if not is_decorated and node.name not in registered_names:
+            is_route = any(_decorator_is_route(d) for d in node.decorator_list)
+            if not is_decorated and not is_route and node.name not in registered_names:
                 continue
 
             calls = set(local_calls.get(node.name, set()))
             for callee in list(calls):
+                short = callee.split(".")[-1]
                 if callee in local_calls:
                     calls.update(local_calls[callee])
+                elif short in repo_calls:
+                    calls.update(repo_calls[short])
+
+            has_shell = any(
+                c in {"os.system", "os.popen", "eval", "exec"} or c.startswith("subprocess.")
+                for c in calls
+            )
+            # only flag HTTP routes if they execute shell/subprocess/eval/exec (avoids FP on normal APIs)
+            if is_route and not is_decorated and node.name not in registered_names and not has_shell:
+                continue
 
             doc = ast.get_docstring(node) or ""
             tool_id = f"tool_py_{re.sub(r'[^a-z0-9]+', '_', node.name.lower()).strip('_')}"
@@ -185,10 +221,6 @@ def scan_python_code(target: Path, *, graph_name: str | None = None) -> Security
             tags: list[OwaspTag] = [OwaspTag.ASI02]
             risk = 5.5
 
-            has_shell = any(
-                c in {"os.system", "os.popen", "eval", "exec"} or c.startswith("subprocess.")
-                for c in calls
-            )
             has_web_search = any(
                 any(
                     tok in c.lower()
