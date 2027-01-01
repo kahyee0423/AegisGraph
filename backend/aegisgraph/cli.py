@@ -79,8 +79,8 @@ def _print_report(
 
     if report.attack_paths:
         print("")
-        print(_ansi("Top Attack Paths:", "1"))
-        for idx, path in enumerate(report.attack_paths[:5], start=1):
+        print(_ansi(f"Attack Paths ({len(report.attack_paths)}):", "1"))
+        for idx, path in enumerate(report.attack_paths, start=1):
             chain = " -> ".join(path.path_nodes)
             print(f"    {idx}. [{path.hop_count} hops | risk {path.risk_score}] {chain}")
 

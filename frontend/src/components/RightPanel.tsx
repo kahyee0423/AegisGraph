@@ -192,8 +192,8 @@ export function RightPanel({
               )}
             </div>
 
-            <div className="space-y-1.5">
-              {report.attack_paths.slice(0, 5).map((path, idx) => {
+            <div className="space-y-1.5 max-h-64 overflow-y-auto pr-1">
+              {report.attack_paths.map((path, idx) => {
                 const active = selectedPathIdx === idx;
                 return (
                   <button
