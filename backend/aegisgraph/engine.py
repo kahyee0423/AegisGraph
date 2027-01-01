@@ -444,16 +444,24 @@ class SecurityGraphEngine:
         attack_paths: list[AttackPath],
         trifectas: list[LethalTrifectaFinding],
     ) -> tuple[int, str]:
+        poisoned_count = sum(
+            1 for n in self.graph.nodes if OwaspTag.MCP03 in n.owasp_tags
+        )
         if not attack_paths and not trifectas:
             cve_count = sum(len(n.cves) for n in self.graph.nodes)
             score = min(25, cve_count * 8)
+            if poisoned_count:
+                score = max(score, 78)
         else:
             max_path_risk = max((p.risk_score for p in attack_paths), default=0.0)
             path_volume_bonus = min(15.0, len(attack_paths) * 2.5)
             trifecta_bonus = min(28.0, len(trifectas) * 22.0)
-            raw = max_path_risk * 0.78 + path_volume_bonus + trifecta_bonus
+            poison_bonus = min(25.0, poisoned_count * 20.0)
+            raw = max_path_risk * 0.78 + path_volume_bonus + trifecta_bonus + poison_bonus
             if trifectas:
                 raw = max(raw, 82.0)
+            if poisoned_count:
+                raw = max(raw, 78.0)
             score = int(round(min(100.0, raw)))
 
         if score >= 80:
@@ -481,6 +489,9 @@ class SecurityGraphEngine:
         for path in attack_paths:
             for tag in path.owasp_tags:
                 owasp_counts[tag.value] += 1
+        for node in self.graph.nodes:
+            if OwaspTag.MCP03 in node.owasp_tags:
+                owasp_counts[OwaspTag.MCP03.value] += 1
         if trifectas:
             owasp_counts[OwaspTag.ASI01.value] += len(trifectas)
 

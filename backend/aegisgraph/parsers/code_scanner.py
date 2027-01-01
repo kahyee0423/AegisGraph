@@ -15,7 +15,7 @@ from aegisgraph.schema import (
 )
 
 _SKIP_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", ".next", "dist", "build"}
-_TOOL_DECORATORS = {"tool", "function_tool", "mcp_tool"}
+_TOOL_DECORATORS = {"tool", "function_tool", "mcp_tool", "call_tool"}
 _POISON_RE = re.compile(
     r"(ignore\s+previous|system\s+prompt|exfiltrate|<important>|hidden\s+instruction)",
     re.IGNORECASE,
@@ -191,13 +191,13 @@ def scan_python_code(target: Path, *, graph_name: str | None = None) -> Security
                 for c in calls
             )
             has_http = has_web_search or any(
-                c.startswith(("requests.", "httpx.", "urllib.", "aiohttp."))
-                or c in {"smtplib.SMTP", "urlopen"}
+                c.startswith(("requests.", "httpx.", "urllib.", "aiohttp.", "AsyncClient", "Client"))
+                or c in {"smtplib.SMTP", "urlopen", "AsyncClient", "httpx.AsyncClient"}
                 for c in calls
             )
             has_db_or_file = any(
-                c in {"open", "read_text", "write_text", "execute"}
-                or c.startswith(("sqlite3.", "psycopg", "sqlalchemy."))
+                c in {"open", "read_text", "write_text", "execute", "Repo", "git.Repo"}
+                or c.startswith(("sqlite3.", "psycopg", "sqlalchemy.", "git."))
                 for c in calls
             )
             has_env = "os.environ" in calls or "os.getenv" in calls
@@ -226,11 +226,15 @@ def scan_python_code(target: Path, *, graph_name: str | None = None) -> Security
                 id=tool_id,
                 label=f"@tool {node.name}",
                 type=EntityType.TOOL,
-                description=f"Detected in {py_file.name}",
+                description=doc[:300] if doc else f"Detected in {py_file.name}",
                 provenance=Provenance.DETERMINISTIC,
                 capabilities=caps or ["python_tool"],
                 owasp_tags=list(dict.fromkeys(tags)),
-                metadata={"file": str(py_file), "line": node.lineno},
+                metadata={
+                    "file": str(py_file),
+                    "line": node.lineno,
+                    "description": doc[:1000],
+                },
             )
             edges.append(
                 GraphEdge(
