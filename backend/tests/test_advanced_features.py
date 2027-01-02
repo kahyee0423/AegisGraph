@@ -367,23 +367,28 @@ def test_catalog_agnostic_rename_unpinned_pkg_and_anti_injection_prompt() -> Non
     assert len(r.lethal_trifectas) == 1
     assert r.global_risk_score >= 82.0
 
-    # 2. Unpinned npx @latest vs pinned npx @1.2.3
+    # 2. Unpinned npx @latest and @scope/pkg vs pinned @scope/pkg@1.2.3
     cfg = {
         "mcpServers": {
             "unpinned_srv": {"command": "npx", "args": ["-y", "some-mcp-pkg@latest"]},
-            "pinned_srv": {"command": "npx", "args": ["-y", "some-mcp-pkg@1.2.3"]},
+            "unpinned_scoped": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"]},
+            "pinned_srv": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-github@1.2.3"]},
         }
     }
     mg = parse_mcp_config(cfg)
     unpinned = next(n for n in mg.nodes if n.id == "tool_mcp_unpinned_srv")
+    unpinned_scoped = next(n for n in mg.nodes if n.id == "tool_mcp_unpinned_scoped")
     pinned = next(n for n in mg.nodes if n.id == "tool_mcp_pinned_srv")
     assert "unpinned_package" in unpinned.capabilities
+    assert "unpinned_package" in unpinned_scoped.capabilities
     assert OwaspTag.MCP04 in unpinned.owasp_tags
     assert "unpinned_package" not in pinned.capabilities
 
-    # 3. Layer 1 neural prompt explicitly guards against meta-prompt-injection
-    assert "<untrusted_tool>" in _MCP03_SYSTEM_PROMPT
-    assert "meta-prompt-injection" in _MCP03_SYSTEM_PROMPT
+    # 3. Layer 1 neural prompt uses per-request nonce tags and guards against meta-prompt-injection
+    from aegisgraph.nl_extractor import _build_mcp03_system_prompt
+    nonce_prompt = _build_mcp03_system_prompt("deadbeef12345678")
+    assert "<untrusted_tool_deadbeef12345678>" in nonce_prompt
+    assert "meta-prompt-injection" in nonce_prompt
 
 
 
