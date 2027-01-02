@@ -2,8 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import { GraphCanvas } from "@/components/GraphCanvas";
-import { LeftPanel } from "@/components/LeftPanel";
-import { RightPanel } from "@/components/RightPanel";
+import { Sidebar } from "@/components/Sidebar";
 import { aegisApi } from "@/lib/api";
 import {
   clearAuditHistory,
@@ -49,7 +48,7 @@ export default function AegisGraphDashboard() {
       setError(
         err instanceof Error
           ? err.message
-          : "Failed to connect to AegisGraph FastAPI backend (http://localhost:8000)."
+          : "Failed to connect to AegisGraph backend."
       );
     } finally {
       setLoading(false);
@@ -70,7 +69,7 @@ export default function AegisGraphDashboard() {
         setError(
           err instanceof Error
             ? err.message
-            : "Cannot reach AegisGraph API at http://localhost:8000."
+            : "Cannot reach AegisGraph backend."
         );
       });
   }, [loadPreset]);
@@ -234,17 +233,27 @@ export default function AegisGraphDashboard() {
       )}
 
       <div className="flex-1 flex min-h-0">
-        <LeftPanel
+        <Sidebar
           presets={presets}
           history={history}
           activePresetId={activePresetId}
           loading={loading}
           extractionBadge={extractionBadge}
+          report={report}
+          blastRadius={blastRadius}
+          selectedPathIdx={selectedPathIdx}
+          hasActiveFixes={hasActiveFixes}
           onLoadPreset={loadPreset}
           onRestoreHistory={handleRestoreHistory}
           onClearHistory={handleClearHistory}
           onSubmitMcp={handleSubmitMcp}
           onSubmitNl={handleSubmitNl}
+          onSelectPathIdx={setSelectedPathIdx}
+          onApplyWhatIf={handleApplyWhatIf}
+          onResetFixes={handleResetFixes}
+          onExportCypher={handleExportCypher}
+          onDownloadSarif={handleDownloadSarif}
+          onExportPatches={handleExportPatches}
         />
 
         <GraphCanvas
@@ -257,19 +266,6 @@ export default function AegisGraphDashboard() {
           onClearBlastRadius={() => setBlastRadius(null)}
           onSelectEdge={setSelectedEdge}
           onApplyWhatIf={handleApplyWhatIf}
-        />
-
-        <RightPanel
-          report={report}
-          blastRadius={blastRadius}
-          selectedPathIdx={selectedPathIdx}
-          hasActiveFixes={hasActiveFixes}
-          onSelectPathIdx={setSelectedPathIdx}
-          onApplyWhatIf={handleApplyWhatIf}
-          onResetFixes={handleResetFixes}
-          onExportCypher={handleExportCypher}
-          onDownloadSarif={handleDownloadSarif}
-          onExportPatches={handleExportPatches}
         />
       </div>
     </main>
