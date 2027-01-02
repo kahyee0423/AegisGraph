@@ -13,11 +13,21 @@ const TOKEN_PREFIX_RE =
 
 const BEARER_RE = /\b(Bearer\s+)[A-Za-z0-9._-]{12,}/gi;
 
+const JWT_RE = /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g;
+
+const PEM_KEY_RE =
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g;
+
+const ENV_ASSIGN_SECRET_RE =
+  /^([A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|AUTH|CREDENTIAL|DSN|PRIVATE)[A-Z0-9_]*=)(.+)$/i;
+
 const INLINE_FLAG_SECRET_RE =
   /^(--?(?:api[-_]?key|token|secret|password|passwd|auth[-_]?token|access[-_]?key|private[-_]?key|dsn|connection[-_]?string)=)(.+)$/i;
 
 const SPLIT_FLAG_SECRET_RE =
-  /^--?(?:api[-_]?key|token|secret|password|passwd|auth[-_]?token|access[-_]?key|private[-_]?key|dsn|connection[-_]?string)$/i;
+  /^(?:--?(?:api[-_]?key|token|secret|password|passwd|auth[-_]?token|access[-_]?key|private[-_]?key|dsn|connection[-_]?string)|-[pP])$/i;
+
+const SENSITIVE_HEADER_RE = /(authorization|api[-_]?key|token|secret|cookie|password|auth)/i;
 
 export function scrubArgString(value: string): {
   scrubbed: string;
@@ -32,6 +42,21 @@ export function scrubArgString(value: string): {
   if (inlineMatch && inlineMatch[2] !== REDACTED) {
     return { scrubbed: `${inlineMatch[1]}${REDACTED}`, count: 1 };
   }
+
+  const envAssignMatch = result.match(ENV_ASSIGN_SECRET_RE);
+  if (envAssignMatch && envAssignMatch[2] !== REDACTED) {
+    return { scrubbed: `${envAssignMatch[1]}${REDACTED}`, count: 1 };
+  }
+
+  result = result.replace(PEM_KEY_RE, () => {
+    count += 1;
+    return REDACTED;
+  });
+
+  result = result.replace(JWT_RE, () => {
+    count += 1;
+    return REDACTED;
+  });
 
   result = result.replace(CONN_STRING_RE, (_m, proto: string, user: string, pass: string) => {
     if (pass === REDACTED) return `${proto}${user}:${pass}@`;
@@ -82,6 +107,36 @@ export function redactMcpConfigClientSide(
             envObj[key] = REDACTED;
             redactedCount += 1;
           }
+        }
+      }
+
+      if (
+        cfgObj.headers &&
+        typeof cfgObj.headers === "object" &&
+        !Array.isArray(cfgObj.headers)
+      ) {
+        const hdrObj = cfgObj.headers as Record<string, unknown>;
+        for (const key of Object.keys(hdrObj)) {
+          const val = hdrObj[key];
+          if (typeof val !== "string" || val === REDACTED) continue;
+          if (SENSITIVE_HEADER_RE.test(key)) {
+            hdrObj[key] = REDACTED;
+            redactedCount += 1;
+          } else {
+            const { scrubbed, count } = scrubArgString(val);
+            if (count > 0) {
+              hdrObj[key] = scrubbed;
+              redactedCount += count;
+            }
+          }
+        }
+      }
+
+      if (typeof cfgObj.url === "string") {
+        const { scrubbed, count } = scrubArgString(cfgObj.url);
+        if (count > 0) {
+          cfgObj.url = scrubbed;
+          redactedCount += count;
         }
       }
 

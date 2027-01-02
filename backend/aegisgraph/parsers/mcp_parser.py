@@ -42,14 +42,29 @@ _TOKEN_PREFIX_RE = re.compile(
 
 _BEARER_RE = re.compile(r"\b(Bearer\s+)[A-Za-z0-9._-]{12,}", re.IGNORECASE)
 
+_JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b")
+
+_PEM_KEY_RE = re.compile(
+    r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)"
+)
+
+_ENV_ASSIGN_SECRET_RE = re.compile(
+    r"^([A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|AUTH|CREDENTIAL|DSN|PRIVATE)[A-Z0-9_]*=)(.+)$",
+    re.IGNORECASE,
+)
+
 _INLINE_FLAG_SECRET_RE = re.compile(
     r"^(--?(?:api[-_]?key|token|secret|password|passwd|auth[-_]?token|access[-_]?key|private[-_]?key|dsn|connection[-_]?string)=)(.+)$",
     re.IGNORECASE,
 )
 
 _SPLIT_FLAG_SECRET_RE = re.compile(
-    r"^--?(?:api[-_]?key|token|secret|password|passwd|auth[-_]?token|access[-_]?key|private[-_]?key|dsn|connection[-_]?string)$",
+    r"^(?:--?(?:api[-_]?key|token|secret|password|passwd|auth[-_]?token|access[-_]?key|private[-_]?key|dsn|connection[-_]?string)|-[pP])$",
     re.IGNORECASE,
+)
+
+_SENSITIVE_HEADER_RE = re.compile(
+    r"(authorization|api[-_]?key|token|secret|cookie|password|auth)", re.IGNORECASE
 )
 
 _TOOL_POISON_RE = re.compile(
@@ -71,6 +86,20 @@ def scrub_arg_string(value: str) -> tuple[str, bool]:
     inline = _INLINE_FLAG_SECRET_RE.match(result)
     if inline:
         return f"{inline.group(1)}{_REDACTED}", True
+
+    env_assign = _ENV_ASSIGN_SECRET_RE.match(result)
+    if env_assign:
+        return f"{env_assign.group(1)}{_REDACTED}", True
+
+    new_result, n_pem = _PEM_KEY_RE.subn(_REDACTED, result)
+    if n_pem > 0:
+        changed = True
+        result = new_result
+
+    new_result, n_jwt = _JWT_RE.subn(_REDACTED, result)
+    if n_jwt > 0:
+        changed = True
+        result = new_result
 
     def _conn_repl(m: re.Match[str]) -> str:
         nonlocal changed
@@ -103,6 +132,21 @@ def redact_mcp_config(raw_config: dict[str, Any]) -> dict[str, Any]:
 
             if isinstance(cfg.get("env"), dict):
                 cfg["env"] = {k: _REDACTED for k in cfg["env"].keys()}
+
+            if isinstance(cfg.get("headers"), dict):
+                scrubbed_headers: dict[str, Any] = {}
+                for hk, hv in cfg["headers"].items():
+                    if isinstance(hv, str):
+                        if _SENSITIVE_HEADER_RE.search(str(hk)):
+                            scrubbed_headers[hk] = _REDACTED
+                        else:
+                            scrubbed_headers[hk], _ = scrub_arg_string(hv)
+                    else:
+                        scrubbed_headers[hk] = hv
+                cfg["headers"] = scrubbed_headers
+
+            if isinstance(cfg.get("url"), str):
+                cfg["url"], _ = scrub_arg_string(cfg["url"])
 
             if isinstance(cfg.get("args"), list):
                 args = cfg["args"]

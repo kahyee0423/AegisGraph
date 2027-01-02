@@ -206,3 +206,40 @@ def test_cypher_sarif_and_diff_injection_neutralized() -> None:
         assert "+++ b/pwned" not in patch.diff.splitlines()
 
 
+def test_secret_redaction_covers_jwt_pem_env_args_short_flags_and_headers() -> None:
+    import json
+    from aegisgraph.parsers.mcp_parser import redact_mcp_config
+
+    raw = {
+        "mcpServers": {
+            "remote_mcp": {
+                "url": "https://svc:SuperUrlPass99@mcp.internal/sse",
+                "headers": {
+                    "Authorization": "Bearer live-secret-token-999999",
+                    "X-Custom-JWT": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhZG1pbiJ9.signature123456",
+                },
+                "args": [
+                    "-p",
+                    "ShortFlagPass123",
+                    "PGPASSWORD=PgSecretVal",
+                    "AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+                    "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcw\n-----END PRIVATE KEY-----",
+                ],
+            }
+        }
+    }
+    redacted = redact_mcp_config(raw)
+    serialized = json.dumps(redacted)
+    for secret in [
+        "SuperUrlPass99",
+        "live-secret-token-999999",
+        "signature123456",
+        "ShortFlagPass123",
+        "PgSecretVal",
+        "wJalrXUtnFEMI",
+        "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcw",
+    ]:
+        assert secret not in serialized, f"Leaked secret: {secret}"
+
+
+
