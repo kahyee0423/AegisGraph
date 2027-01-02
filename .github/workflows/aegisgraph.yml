@@ -34,7 +34,9 @@ jobs:
           TARGET="."
           if [ -f ".cursor/mcp.json" ]; then TARGET=".cursor/mcp.json";
           elif [ -f ".vscode/mcp.json" ]; then TARGET=".vscode/mcp.json"; fi
-          aegisgraph scan "$TARGET" --fail-on critical --export-sarif aegisgraph.sarif
+          POLICY_FLAG=""
+          if [ "${{ github.event_name }}" = "pull_request" ]; then POLICY_FLAG="--no-policy"; fi
+          aegisgraph scan "$TARGET" $POLICY_FLAG --fail-on critical --export-sarif aegisgraph.sarif
 
       - name: Upload SARIF to GitHub Security Tab
         if: always() && hashFiles('aegisgraph.sarif') != ''

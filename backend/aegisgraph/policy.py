@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 import fnmatch
+import re
 from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
 from aegisgraph.schema import SecurityGraph
+
+_VALID_DOMAIN_RE = re.compile(r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$")
+_FORBIDDEN_IGNORE_PATTERNS = {"*", "**", "**/*", ".", "./", "/"}
 
 
 class AegisPolicy(BaseModel):
@@ -84,7 +88,7 @@ def path_is_ignored(file_path: Path, root: Path, ignore_paths: list[str]) -> boo
 
     for pattern in ignore_paths:
         pat = pattern.replace("\\", "/").strip("/")
-        if not pat:
+        if not pat or pat in _FORBIDDEN_IGNORE_PATTERNS:
             continue
         if (
             fnmatch.fnmatch(rel, pat)
@@ -102,7 +106,12 @@ def apply_policy_to_graph(graph: SecurityGraph, policy: AegisPolicy) -> Security
         return graph
 
     updated = graph.model_copy(deep=True)
-    trusted = [d.lower().strip() for d in policy.trusted_domains if d.strip()]
+    # reject wildcards / overly broad substrings like "*", ".", "http", "com"
+    trusted = [
+        d.lower().strip()
+        for d in policy.trusted_domains
+        if _VALID_DOMAIN_RE.match(d.lower().strip())
+    ]
     allowed_agents = {a.lower().strip() for a in policy.allow_trifecta if a.strip()}
 
     for node in updated.nodes:

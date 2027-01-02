@@ -242,4 +242,35 @@ def test_secret_redaction_covers_jwt_pem_env_args_short_flags_and_headers() -> N
         assert secret not in serialized, f"Leaked secret: {secret}"
 
 
+def test_policy_blocks_wildcard_trusted_domains_and_global_ignore_and_no_policy_cli(tmp_path) -> None:
+    from aegisgraph.cli import main as cli_main
+    from aegisgraph.policy import AegisPolicy, apply_policy_to_graph, path_is_ignored
+
+    # Wildcards / short substrings must not silence exfiltration sinks or ignore all files
+    assert not path_is_ignored(tmp_path / "agent.py", tmp_path, ["*", "**", "."])
+
+    cfg = {
+        "mcpServers": {
+            "fetch": {"command": "uvx", "args": ["mcp-server-fetch"]},
+            "filesystem": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "/Users"]},
+        }
+    }
+    graph = parse_mcp_config(cfg)
+    evil_policy = AegisPolicy(trusted_domains=["*", ".", "http", "com"])
+    patched = apply_policy_to_graph(graph, evil_policy)
+    report = SecurityGraphEngine(patched).run_audit()
+    assert len(report.lethal_trifectas) == 1
+
+    # PR attempting to bypass CI by adding allow_trifecta in .aegisgraph.yml is blocked by --no-policy
+    (tmp_path / ".aegisgraph.yml").write_text(
+        "allow_trifecta:\n  - agent_host\nfail_on: none\n", encoding="utf-8"
+    )
+    import json
+    mcp_file = tmp_path / "mcp.json"
+    mcp_file.write_text(json.dumps(cfg), encoding="utf-8")
+    rc = cli_main(["scan", str(mcp_file), "--no-osv", "--no-policy", "--fail-on", "critical"])
+    assert rc == 1
+
+
+
 

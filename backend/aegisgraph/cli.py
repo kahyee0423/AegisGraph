@@ -173,8 +173,11 @@ def _run_scan(args: argparse.Namespace) -> int:
         print(f"Error: file not found: {target}", file=sys.stderr)
         return 2
 
-    policy_path = Path(args.policy) if args.policy else None
-    policy, loaded_from = load_policy(target, explicit_path=policy_path)
+    if getattr(args, "no_policy", False):
+        policy, loaded_from = AegisPolicy(), None
+    else:
+        policy_path = Path(args.policy) if args.policy else None
+        policy, loaded_from = load_policy(target, explicit_path=policy_path)
 
     try:
         graph = _load_graph_from_file(target, max_hops=args.max_hops, policy=policy)
@@ -286,6 +289,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--policy",
         metavar="FILE",
         help="Path to .aegisgraph.yml policy file (auto-discovered in target/repo root if omitted)",
+    )
+    scan_p.add_argument(
+        "--no-policy",
+        action="store_true",
+        help="Ignore any .aegisgraph.yml policy file (prevents PR policy hijacking in CI)",
     )
     scan_p.add_argument(
         "--max-hops",
