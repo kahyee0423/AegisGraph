@@ -104,6 +104,3 @@ Key design choices in MCP Attack Graph are grounded in peer-reviewed security re
 * **Persistent Cross-Agent Memory Poisoning (`WRITES_MEMORY` / `READS_MEMORY`):**
   * Z. Chen et al., *"AgentPoison: Red-teaming LLM Agents via Poisoning Memory or Knowledge Bases,"* NeurIPS, 2024 ([arXiv:2407.12784](https://arxiv.org/abs/2407.12784)).
 * **Standards & Taxonomies:** OWASP Top 10 for Agentic Applications (`ASI01–ASI10`), OWASP MCP Top 10 (`MCP01–MCP06`), and OASIS SARIF v2.1.0.
-
-## License
-MIT — see [LICENSE](LICENSE).
