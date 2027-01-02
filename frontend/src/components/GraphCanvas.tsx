@@ -107,17 +107,20 @@ export function GraphCanvas({
       const isInferred = edge.provenance === "inferred";
       const isSelected = selectedEdge?.id === edge.id;
 
-      let stroke = "#334155";
+      let stroke = "#2a3548";
       if (isRevoked) stroke = "#1e293b";
       else if (isHitl) stroke = "#10b981";
       else if (isAttack) stroke = "#f43f5e";
       else if (isSelected) stroke = "#38bdf8";
 
+      // only label gated, revoked, or selected edges to keep the canvas clean
       const edgeLabel = isRevoked
         ? "Revoked"
         : isHitl
-          ? "HITL Gate"
-          : edge.label || edge.type;
+          ? "HITL"
+          : isSelected
+            ? edge.label || edge.type
+            : undefined;
 
       return {
         id: edge.id,
@@ -128,35 +131,29 @@ export function GraphCanvas({
         className: isAttack ? "attack-edge-animated" : undefined,
         style: {
           stroke,
-          strokeWidth: isSelected ? 3 : isAttack ? 2.2 : 1.5,
+          strokeWidth: isSelected ? 2.6 : isAttack ? 2 : 1.4,
           strokeDasharray: isRevoked
             ? "3 5"
             : isInferred && !isAttack
               ? "5 4"
               : undefined,
-          opacity: isRevoked ? 0.35 : 1,
+          opacity: isRevoked ? 0.3 : 1,
         },
         labelStyle: {
-          fill: isRevoked
-            ? "#64748b"
-            : isHitl
-              ? "#6ee7b7"
-              : isAttack
-                ? "#fda4af"
-                : "#94a3b8",
+          fill: isHitl ? "#6ee7b7" : isRevoked ? "#64748b" : "#cbd5e1",
           fontSize: 10,
         },
         labelBgStyle: {
           fill: "#070b14",
-          fillOpacity: 0.85,
+          fillOpacity: 0.9,
         },
         labelBgPadding: [4, 2],
         labelBgBorderRadius: 4,
         markerEnd: {
           type: MarkerType.ArrowClosed,
           color: stroke,
-          width: 14,
-          height: 14,
+          width: 12,
+          height: 12,
         },
       };
     });
@@ -167,7 +164,7 @@ export function GraphCanvas({
   if (!graph) {
     return (
       <div className="flex-1 flex items-center justify-center bg-[#070b14] text-slate-500 text-xs">
-        Select a preset or paste an MCP config to begin.
+        Select a preset or scan a config to begin.
       </div>
     );
   }
@@ -176,96 +173,84 @@ export function GraphCanvas({
 
   return (
     <div className="relative flex-1 h-full bg-[#070b14]">
-
-      {(hasTrifecta || blastRadius) && (
-        <div className="absolute top-3 left-3 z-10 flex flex-wrap items-center gap-2">
+      {/* Minimal Top Bar Overlays */}
+      <div className="absolute top-3 left-3 right-3 z-10 flex items-center justify-between pointer-events-none">
+        <div className="flex items-center gap-2 pointer-events-auto">
           {hasTrifecta && (
-            <div className="flex items-center gap-1.5 rounded-full border border-rose-500/40 bg-rose-950/80 px-3 py-1 text-[11px] font-medium text-rose-200">
-              <AlertTriangle className="w-3.5 h-3.5 text-rose-400" />
-              Lethal Trifecta Detected
-            </div>
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-500/15 border border-rose-500/30 px-2.5 py-1 text-[11px] font-medium text-rose-200">
+              <AlertTriangle className="w-3 h-3 text-rose-400" />
+              Lethal Trifecta
+            </span>
           )}
-
           {blastRadius && (
-            <div className="flex items-center gap-2 rounded-full border border-amber-500/40 bg-amber-950/80 px-3 py-1 text-[11px] text-amber-200">
-              <span>
-                Blast Radius: <strong>{blastRadius.total_reachable}</strong> nodes ({blastRadius.coverage_pct}%)
-              </span>
-              <button
-                onClick={onClearBlastRadius}
-                className="hover:text-white"
-                title="Clear blast radius"
-              >
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/15 border border-amber-500/30 px-2.5 py-1 text-[11px] text-amber-200">
+              Blast: {blastRadius.total_reachable} ({blastRadius.coverage_pct}%)
+              <button onClick={onClearBlastRadius} className="hover:text-white">
                 <X className="w-3 h-3" />
               </button>
-            </div>
+            </span>
           )}
         </div>
-      )}
 
-      {/* Graph View Filter Toggle */}
-      <div className="absolute top-3 right-3 z-10 inline-flex rounded-full border border-slate-800 bg-slate-950/90 p-0.5 text-[11px]">
-        <button
-          onClick={() => setAttackOnly(false)}
-          className={`rounded-full px-2.5 py-0.5 transition ${
-            !attackOnly ? "bg-slate-800 text-slate-100" : "text-slate-400 hover:text-slate-200"
-          }`}
-        >
-          All
-        </button>
-        <button
-          onClick={() => setAttackOnly(true)}
-          className={`rounded-full px-2.5 py-0.5 transition ${
-            attackOnly ? "bg-rose-600/80 text-white" : "text-slate-400 hover:text-slate-200"
-          }`}
-        >
-          Attack Only
-        </button>
+        <div className="pointer-events-auto inline-flex rounded-full border border-white/10 bg-[#0b1120]/90 p-0.5 text-[11px]">
+          <button
+            onClick={() => setAttackOnly(false)}
+            className={`rounded-full px-2.5 py-0.5 transition ${
+              !attackOnly ? "bg-white/10 text-slate-100" : "text-slate-400 hover:text-slate-200"
+            }`}
+          >
+            All
+          </button>
+          <button
+            onClick={() => setAttackOnly(true)}
+            className={`rounded-full px-2.5 py-0.5 transition ${
+              attackOnly ? "bg-rose-500/80 text-white" : "text-slate-400 hover:text-slate-200"
+            }`}
+          >
+            Attack
+          </button>
+        </div>
       </div>
 
-      {/* Node Inspector Card */}
+      {/* Compact Node Inspector */}
       {selectedNode && blastRadius && (
-        <div className="absolute bottom-14 left-3 z-20 w-72 rounded-xl border border-slate-800 bg-slate-950/95 p-3 shadow-xl space-y-2">
+        <div className="absolute bottom-14 left-3 z-20 w-64 rounded-lg border border-white/10 bg-[#0b1120]/95 p-3 space-y-1.5">
           <div className="flex items-start justify-between gap-2">
-            <div>
-              <div className="text-[10px] font-medium text-sky-400">
-                {selectedNode.type} · {selectedNode.provenance} ({Math.round(selectedNode.confidence * 100)}%)
+            <div className="min-w-0">
+              <div className="text-[10px] text-slate-400">
+                {selectedNode.type} · {selectedNode.provenance}
               </div>
-              <div className="text-xs font-semibold text-slate-100 mt-0.5">
+              <div className="text-xs font-medium text-slate-100 truncate">
                 {selectedNode.label}
               </div>
             </div>
             <button
               onClick={onClearBlastRadius}
               className="text-slate-500 hover:text-slate-200"
-              title="Close inspector"
             >
               <X className="w-3.5 h-3.5" />
             </button>
           </div>
-          {selectedNode.description && (
-            <p className="text-[11px] text-slate-400 line-clamp-2">
-              {selectedNode.description}
-            </p>
-          )}
+
           {selectedNode.capabilities.length > 0 && (
-            <div className="flex flex-wrap gap-1">
-              {selectedNode.capabilities.map((cap) => (
+            <div className="flex flex-wrap gap-1 pt-0.5">
+              {selectedNode.capabilities.slice(0, 4).map((cap) => (
                 <span
                   key={cap}
-                  className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-mono text-slate-300"
+                  className="rounded bg-white/5 px-1.5 py-0.5 text-[10px] font-mono text-slate-300"
                 >
                   {cap}
                 </span>
               ))}
             </div>
           )}
+
           {selectedNode.cves.length > 0 && (
             <div className="flex flex-wrap gap-1">
               {selectedNode.cves.map((cve) => (
                 <span
                   key={cve}
-                  className="rounded bg-red-500/20 px-1.5 py-0.5 text-[10px] font-mono text-red-200"
+                  className="rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-mono text-rose-200"
                 >
                   {cve}
                 </span>
@@ -275,14 +260,15 @@ export function GraphCanvas({
         </div>
       )}
 
+      {/* Slim Edge What-If Pill */}
       {selectedEdge && (
-        <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 flex items-center gap-3 rounded-full border border-slate-700 bg-slate-950/95 px-4 py-2 shadow-xl">
-          <span className="text-xs font-mono text-slate-300">
+        <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2.5 rounded-full border border-white/10 bg-[#0b1120]/95 px-3.5 py-1.5 shadow-xl">
+          <span className="text-[11px] font-mono text-slate-300">
             {selectedEdge.source} → {selectedEdge.target}
           </span>
 
           {!selectedEdge.mutable ? (
-            <span className="text-[11px] text-slate-500">Immutable ingress</span>
+            <span className="text-[11px] text-slate-500">Immutable</span>
           ) : (
             <div className="flex items-center gap-1.5">
               <button
@@ -294,7 +280,7 @@ export function GraphCanvas({
                     },
                   ])
                 }
-                className="inline-flex items-center gap-1 rounded-full bg-rose-600/90 hover:bg-rose-500 px-3 py-1 text-[11px] font-medium text-white transition"
+                className="inline-flex items-center gap-1 rounded-full bg-rose-600/85 hover:bg-rose-500 px-2.5 py-1 text-[11px] font-medium text-white transition"
               >
                 {selectedEdge.revoked ? (
                   <>
@@ -318,15 +304,15 @@ export function GraphCanvas({
                     },
                   ])
                 }
-                className="inline-flex items-center gap-1 rounded-full bg-emerald-600/90 hover:bg-emerald-500 px-3 py-1 text-[11px] font-medium text-white transition"
+                className="inline-flex items-center gap-1 rounded-full bg-emerald-600/85 hover:bg-emerald-500 px-2.5 py-1 text-[11px] font-medium text-white transition"
               >
                 {selectedEdge.has_hitl_gate ? (
                   <>
-                    <RotateCcw className="w-3 h-3" /> Remove HITL
+                    <RotateCcw className="w-3 h-3" /> Un-gate
                   </>
                 ) : (
                   <>
-                    <ShieldCheck className="w-3 h-3" /> HITL Gate
+                    <ShieldCheck className="w-3 h-3" /> HITL
                   </>
                 )}
               </button>
@@ -347,7 +333,7 @@ export function GraphCanvas({
         edges={rfEdges}
         nodeTypes={NODE_TYPES}
         fitView
-        fitViewOptions={{ padding: 0.22 }}
+        fitViewOptions={{ padding: 0.24 }}
         onNodeClick={(_, node) => onSelectNode(node.id)}
         onEdgeClick={(_, rfEdge) => {
           const match = graph.edges.find((e) => e.id === rfEdge.id) ?? null;
@@ -356,7 +342,7 @@ export function GraphCanvas({
         onPaneClick={() => onSelectEdge(null)}
         proOptions={{ hideAttribution: true }}
       >
-        <Background color="#172033" gap={24} size={1} />
+        <Background color="#151d2e" gap={26} size={1} />
         <Controls showInteractive={false} />
       </ReactFlow>
     </div>
