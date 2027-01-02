@@ -1,8 +1,6 @@
 # MCP Attack Graph (AegisGraph)
 
-**BloodHound for the Agentic AI & MCP Era — A Neurosymbolic Attack-Path & Blast-Radius Engine**
-
-> **Live Demo:** https://aegisgraph-web-530233052367.us-central1.run.app | **API Docs:** https://aegisgraph-api-530233052367.us-central1.run.app/docs
+**BloodHound for the Agentic AI & MCP Era | A Neurosymbolic Attack-Path & Blast-Radius Engine**
 
 MCP Attack Graph (`aegisgraph`) models multi-hop privilege escalation, branching **Lethal Trifectas** (Untrusted Input + Private Data + External Exfiltration), persistent memory poisoning, Docker container escapes (`--privileged`, `docker.sock`), and supply-chain CVEs across MCP servers and multi-agent architectures—then computes mathematically optimal **Min-Cut** remediations in `<5 ms`.
 
