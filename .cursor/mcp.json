@@ -1,0 +1,6 @@
+﻿{
+  "mcpServers": {
+    "thinking": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-sequential-thinking"] },
+    "docs": { "command": "npx", "args": ["-y", "@upstash/context7-mcp"] }
+  }
+}
