@@ -1,8 +1,6 @@
 # MCP Attack Graph (AegisGraph)
 
-**BloodHound for the Agentic AI & MCP Era — A Neurosymbolic Attack-Path & Blast-Radius Engine**
-
-> **Live Demo:** https://aegisgraph-web-530233052367.us-central1.run.app | **API Docs:** https://aegisgraph-api-530233052367.us-central1.run.app/docs
+**BloodHound for the Agentic AI & MCP Era | A Neurosymbolic Attack-Path & Blast-Radius Engine**
 
 MCP Attack Graph (`aegisgraph`) models multi-hop privilege escalation, branching **Lethal Trifectas** (Untrusted Input + Private Data + External Exfiltration), persistent memory poisoning, Docker container escapes (`--privileged`, `docker.sock`), and supply-chain CVEs across MCP servers and multi-agent architectures—then computes mathematically optimal **Min-Cut** remediations in `<5 ms`.
 
@@ -104,6 +102,3 @@ Key design choices in MCP Attack Graph are grounded in peer-reviewed security re
 * **Persistent Cross-Agent Memory Poisoning (`WRITES_MEMORY` / `READS_MEMORY`):**
   * Z. Chen et al., *"AgentPoison: Red-teaming LLM Agents via Poisoning Memory or Knowledge Bases,"* NeurIPS, 2024 ([arXiv:2407.12784](https://arxiv.org/abs/2407.12784)).
 * **Standards & Taxonomies:** OWASP Top 10 for Agentic Applications (`ASI01–ASI10`), OWASP MCP Top 10 (`MCP01–MCP06`), and OASIS SARIF v2.1.0.
-
-## License
-MIT — see [LICENSE](LICENSE).
