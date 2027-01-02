@@ -147,7 +147,7 @@ def export_sarif(
                     "driver": {
                         "name": "AegisGraph",
                         "version": "0.1.0",
-                        "informationUri": "https://github.com/kahyee0423/AegisGraph",
+                        "informationUri": "https://github.com/kahyee0423/mcp-attack-graph",
                         "rules": list(rules.values()),
                     }
                 },

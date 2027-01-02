@@ -1,10 +1,10 @@
-# AegisGraph
+# MCP Attack Graph (AegisGraph)
 
 **BloodHound for the Agentic AI & MCP Era — A Neurosymbolic Attack-Path & Blast-Radius Engine**
 
 > **Live Demo:** https://aegisgraph-web-530233052367.us-central1.run.app | **API Docs:** https://aegisgraph-api-530233052367.us-central1.run.app/docs
 
-AegisGraph models multi-hop privilege escalation, branching **Lethal Trifectas** (Untrusted Input + Private Data + External Exfiltration), persistent memory poisoning, and supply-chain CVEs across MCP servers and multi-agent architectures—then computes mathematically optimal **Min-Cut** remediations in `<5 ms`.
+MCP Attack Graph (`aegisgraph`) models multi-hop privilege escalation, branching **Lethal Trifectas** (Untrusted Input + Private Data + External Exfiltration), persistent memory poisoning, Docker container escapes (`--privileged`, `docker.sock`), and supply-chain CVEs across MCP servers and multi-agent architectures—then computes mathematically optimal **Min-Cut** remediations in `<5 ms`.
 
 ---
 
@@ -21,6 +21,7 @@ AegisGraph models multi-hop privilege escalation, branching **Lethal Trifectas**
 * **Explicit Provenance:** Deterministic edges (parsed from `.cursor/mcp.json`, `.vscode/mcp.json`, `claude_desktop_config.json`, MCP `tools/list` JSON, Python `@tool` AST, TypeScript/JS MCP & AI SDK code, and OSV.dev CVEs) render as **solid lines**; neural/heuristic edges (`provenance="inferred"`) render as **dashed lines** with confidence scores for human verification.
 * **Defense-in-Depth Secret Handling:** Both `env` values and secrets inside CLI `args` (connection URLs, `sk-`, `ghp_`, `xoxb-`, `ATATT3x`, `AKIA`, `--api-key=`) are scrubbed locally in the browser (`frontend/src/lib/redact.ts`) before any payload leaves the user's machine.
 * **Auto-Fix Diffs & Policy-as-Code:** `--fix` (and `POST /remediate` / SARIF 2.1.0 `fixes`) generates unified Git Diff remediation patches, while `.aegisgraph.yml` configures `ignore_paths`, `allow_trifecta`, `trusted_domains`, and `fail_on` gates.
+* **2-Panel Interactive Dashboard:** Streamlined `Audit / Sources` sidebar with `localStorage` audit history, one-click `Patch` / `Cypher` / `SARIF` exports, and a full-width React Flow attack-graph canvas with `<50 ms` What-If edge simulation.
 
 ---
 
@@ -36,9 +37,11 @@ Our evaluation separates **Tier 1 (Controlled Synthetic Ablation)** from **Tier 
 | **Layer 2: Multi-Hop Audit & Min-Cut** (*Tier 1*, 35 cases: 1–4 hops + 5 safe controls) | **3.12 ms median**, **100% availability**, **100% recall**, **100% Trifecta & Min-Cut** | **171,949 ms median (~55,000× slower)**, **62.9% availability** (`13/35` `503`), **95.5% Trifecta** | Pure LLM is too slow & brittle for interactive What-If and CI/CD → **Layer 2 must be deterministic Symbolic Graph Traversal**. |
 
 * **Disclosed Real-World MCP Incidents (Modeling Fidelity & Regression):** `5/5` matched out-of-the-box (`GitHub MCP`, `WhatsApp MCP`, `Supabase MCP`, `CVE-2025-6514` `mcp-remote`, `CVE-2025-49596` `inspector`).
-* **Live OSV.dev Ecosystem Audit (16 Developer Stacks):** `13/16` triggered a Critical Lethal Trifecta; `8/16` hit real live OSV.dev advisories (including `GHSA-*`, `PYSEC-2026-*`, `MAL-2026-5482`), while read-only controls (`sequential-thinking` + `context7`) scored `0/100 Low` (0 false positives).
-
-Full reproducible reports: [benchmarks/results/summary.md](benchmarks/results/summary.md) and [benchmarks/results/real_world_validation.md](benchmarks/results/real_world_validation.md).
+* **Live OSV.dev Ecosystem Audit (16 Developer Stacks):** `13/16` triggered a Critical Lethal Trifecta; `8/16` hit real live OSV.dev advisories (including `GHSA-*`, `PYSEC-2026-*`, `MAL-2026-5482`), while read-only controls (`sequential-thinking` + `context7`) and non-agent frameworks (`pallets/flask`) scored `0/100 Low` (`0` false positives).
+* **Adversarial, Fuzzing & Concurrency Hardening:**
+  * **AST Evasion Resistance:** Detects `eval(base64.b64decode(...))`, dynamic reflection (`getattr(__import__("os"), "system")`), import-alias + local variable reassignment (`import subprocess as sp; run_cmd = sp.Popen; run_cmd(...)`), and bounded 2-hop cross-module call propagation (safe against circular imports in `<9 ms`).
+  * **Malformed-Input Resilience:** Zero-traceback handling across syntax-broken `.py`, binary/null-byte files, non-MCP JSON, empty directories, Windows UTF-8 BOM (`utf-8-sig`) files, and `>2 MB` minified/generated bundles.
+  * **Stateless Concurrency Isolation:** Verified with 10-way concurrent live Cloud Run requests (`5/5` safe `0 Low`, `5/5` high-risk `88 Critical`) and 20-way FastAPI thread-pool stress tests with zero cross-request state leaks.
 
 ---
 
@@ -83,6 +86,24 @@ npm run dev
 * **`--deep` Heuristic Taint Mode:** Opt-in AST tracking for LLM SDK responses (`openai`, `anthropic`, `litellm`, `google-genai`) flowing directly into `subprocess`/`eval`/`exec` in custom runtimes while preserving `0%` false positives in default mode.
 * **Inline Directives (`# aegis:tool(...)`):** Zero-overhead source annotations for bespoke agent loops and non-standard tool registries.
 * **Tree-Sitter Multi-Language AST Backend:** Upgrade the TypeScript/JS scanner to full `tree-sitter` cross-file call graphs and add Go/Rust MCP server support.
+
+## Research Foundations & References
+
+Key design choices in MCP Attack Graph are grounded in peer-reviewed security research and industry standards:
+
+* **Attack Graphs & Minimal-Cut Hardening (Layer 2 NetworkX Engine):**
+  * C. Phillips & L. P. Swiler, *"A Graph-Based System for Network-Vulnerability Analysis,"* ACM NSPW, 1998.
+  * O. Sheyner et al., *"Automated Generation and Analysis of Attack Graphs,"* IEEE Symposium on Security and Privacy (S&P), 2002.
+  * J. Y. Yen, *"Finding the K Shortest Loopless Paths in a Network,"* Management Science, 1971 (underlies shortest-first `nx.shortest_simple_paths` enumeration so high-risk short chains are never truncated behind deep paths).
+* **Indirect Prompt Injection & The Lethal Trifecta (`mutable=False`, Branching Trifecta):**
+  * K. Greshake et al., *"Not what you've signed up for: Compromising Real-World LLM-Integrated Applications with Indirect Prompt Injection,"* ACM AISec @ CCS, 2023 ([arXiv:2302.12173](https://arxiv.org/abs/2302.12173)).
+  * E. Debenedetti et al., *"AgentDojo: A Dynamic Environment to Evaluate Prompt Injection Attacks and Defenses for LLM Agents,"* NeurIPS, 2024 ([arXiv:2406.13352](https://arxiv.org/abs/2406.13352)).
+  * S. Willison, *"The Lethal Trifecta for AI Agents: Private Data, Untrusted Content, and External Communication,"* 2025 ([simonwillison.net](https://simonwillison.net/2025/Jun/16/the-lethal-trifecta/)).
+* **MCP Tool Poisoning & Neurosymbolic Separation (Layer 1 `--semantic`):**
+  * Z. Wang et al., *"MCPTox: A Benchmark for Tool Poisoning Attack on Real-World MCP Servers,"* AAAI, 2026 ([arXiv:2508.14925](https://arxiv.org/abs/2508.14925)).
+* **Persistent Cross-Agent Memory Poisoning (`WRITES_MEMORY` / `READS_MEMORY`):**
+  * Z. Chen et al., *"AgentPoison: Red-teaming LLM Agents via Poisoning Memory or Knowledge Bases,"* NeurIPS, 2024 ([arXiv:2407.12784](https://arxiv.org/abs/2407.12784)).
+* **Standards & Taxonomies:** OWASP Top 10 for Agentic Applications (`ASI01–ASI10`), OWASP MCP Top 10 (`MCP01–MCP06`), and OASIS SARIF v2.1.0.
 
 ## License
 MIT — see [LICENSE](LICENSE).
