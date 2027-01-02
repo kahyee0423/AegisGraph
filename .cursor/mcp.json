@@ -1,0 +1,10 @@
+﻿{
+  "mcpServers": {
+    "fetch": { "command": "uvx", "args": ["mcp-server-fetch"] },
+    "filesystem": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "/Users"] },
+    "docker-runner": {
+      "command": "docker",
+      "args": ["run", "--rm", "--privileged", "-v", "/var/run/docker.sock:/var/run/docker.sock", "alpine"]
+    }
+  }
+}
