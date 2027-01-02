@@ -6,6 +6,7 @@ import re
 from aegisgraph.schema import SecurityGraph
 
 _SAFE_IDENT_RE = re.compile(r"[^A-Za-z0-9_]")
+_CTRL_WS_RE = re.compile(r"[\r\n\x00-\x1f]+")
 
 
 def _cypher_ident(value: str) -> str:
@@ -19,9 +20,13 @@ def _cypher_str(value: str) -> str:
     return json.dumps(value)
 
 
+def _cypher_comment(value: str) -> str:
+    return _CTRL_WS_RE.sub(" ", value).strip()
+
+
 def export_cypher(graph: SecurityGraph) -> str:
     lines: list[str] = [
-        f"// AegisGraph Cypher Export: {graph.name}",
+        f"// AegisGraph Cypher Export: {_cypher_comment(graph.name)}",
         "// Paste into Neo4j Browser or cypher-shell to materialize this attack graph.",
         "",
     ]

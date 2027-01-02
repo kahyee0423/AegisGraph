@@ -7,6 +7,11 @@ from pydantic import BaseModel
 from aegisgraph.schema import AuditReport, EntityType, OwaspTag, SecurityGraph
 
 _BROAD_PATHS = re.compile(r"^(?:[A-Za-z]:[/\\](?:Users|Windows|)?|/|/home|/root|~)$", re.IGNORECASE)
+_DIFF_CTRL_RE = re.compile(r"[\r\n\x00-\x1f]+")
+
+
+def _clean_diff_token(value: str) -> str:
+    return _DIFF_CTRL_RE.sub(" ", value).strip()
 
 
 class RemediationPatch(BaseModel):
@@ -26,16 +31,16 @@ def generate_remediation_patches(
         if node.type != EntityType.TOOL:
             continue
 
-        server_name = str(node.metadata.get("server_name") or "")
-        command = str(node.metadata.get("command") or "")
+        server_name = _clean_diff_token(str(node.metadata.get("server_name") or ""))
+        command = _clean_diff_token(str(node.metadata.get("command") or ""))
         args = node.metadata.get("args") if isinstance(node.metadata.get("args"), list) else []
-        py_file = str(node.metadata.get("file") or "")
+        py_file = _clean_diff_token(str(node.metadata.get("file") or ""))
 
         # 1. Over-broad filesystem MCP path (e.g. C:/Users, /, /home)
         if "file_read" in node.capabilities or "file_write" in node.capabilities:
             broad = [str(a) for a in args if _BROAD_PATHS.match(str(a).strip())]
             if broad:
-                bad = broad[0]
+                bad = _clean_diff_token(broad[0])
                 patches.append(
                     RemediationPatch(
                         id=f"fix_fs_scope_{node.id}",

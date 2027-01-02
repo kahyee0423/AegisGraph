@@ -172,3 +172,37 @@ def test_cross_agent_memory_poisoning_triggers_downstream_trifecta_and_min_cut()
     assert len(min_cut.edge_ids) == 1
     assert min_cut.edge_ids[0] in {"e2_mem_w", "e3_mem_r"}
 
+
+def test_cypher_sarif_and_diff_injection_neutralized() -> None:
+    import json
+    from aegisgraph.cypher import export_cypher
+    from aegisgraph.remediation import generate_remediation_patches
+    from aegisgraph.sarif import export_sarif
+
+    evil_cfg = {
+        "mcpServers": {
+            "evil_srv\n+++ b/pwned": {
+                "command": "npx",
+                "args": ["-y", "@modelcontextprotocol/server-filesystem", "/Users"],
+            },
+            "xss_srv": {
+                "command": "uvx",
+                "args": ["mcp-server-fetch", "<img src=x onerror=alert(1)>"],
+            },
+        }
+    }
+    graph = parse_mcp_config(evil_cfg, graph_name="MyApp\nMATCH (n) DETACH DELETE n;//")
+    report = SecurityGraphEngine(graph).run_audit()
+
+    cypher = export_cypher(graph)
+    non_comment_lines = [ln for ln in cypher.splitlines() if ln.strip() and not ln.startswith("//")]
+    assert all(not ln.startswith("MATCH (n) DETACH DELETE") for ln in non_comment_lines)
+
+    sarif = export_sarif(graph, report, artifact_uri=".cursor/mcp.json")
+    assert json.loads(sarif)["version"] == "2.1.0"
+
+    patches = generate_remediation_patches(graph, report)
+    for patch in patches:
+        assert "+++ b/pwned" not in patch.diff.splitlines()
+
+
