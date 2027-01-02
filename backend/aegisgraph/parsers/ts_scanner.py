@@ -93,7 +93,7 @@ def _iter_ts_files(target: Path, ignore_paths: list[str] | None = None) -> list[
     files: list[Path] = []
     patterns = ignore_paths or []
     for p in target.rglob("*"):
-        if not p.is_file() or p.suffix.lower() not in _TS_EXTS:
+        if p.is_symlink() or not p.is_file() or p.suffix.lower() not in _TS_EXTS:
             continue
         if any(part in _SKIP_DIRS for part in p.parts):
             continue
@@ -181,12 +181,15 @@ def scan_ts_code(
         )
     )
 
+    skipped_files: list[str] = []
     for ts_file in ts_files:
         try:
             if ts_file.stat().st_size > _MAX_FILE_BYTES:
+                skipped_files.append(f"{ts_file.name} (>2MB)")
                 continue
             text = ts_file.read_text(encoding="utf-8-sig", errors="ignore")
-        except OSError:
+        except OSError as exc:
+            skipped_files.append(f"{ts_file.name} ({type(exc).__name__})")
             continue
         for tool_name, desc, body, line_no in _extract_ts_tools(text):
             tool_id = f"tool_ts_{re.sub(r'[^a-z0-9]+', '_', tool_name.lower()).strip('_') or 'tool'}"
@@ -320,6 +323,9 @@ def scan_ts_code(
                         owasp_tags=[OwaspTag.ASI02],
                     )
                 )
+
+    if skipped_files:
+        nodes[agent_id].metadata["skipped_files"] = skipped_files
 
     return SecurityGraph(
         name=graph_name or f"TypeScript/JS Audit: {target.name}",

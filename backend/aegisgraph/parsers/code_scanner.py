@@ -253,7 +253,7 @@ def _iter_python_files(target: Path, ignore_paths: list[str] | None = None) -> l
     files: list[Path] = []
     patterns = ignore_paths or []
     for p in target.rglob("*.py"):
-        if any(part in _SKIP_DIRS for part in p.parts):
+        if p.is_symlink() or any(part in _SKIP_DIRS for part in p.parts):
             continue
         if path_is_ignored(p, target, patterns):
             continue
@@ -311,12 +311,15 @@ def scan_python_code(
         tuple[Path, ast.AST, dict[str, str], dict[str, set[str]], set[str], list[ast.FunctionDef | ast.AsyncFunctionDef]]
     ] = []
     repo_calls: dict[str, set[str]] = {}
+    skipped_files: list[str] = []
     for py_file in py_files:
         try:
             if py_file.stat().st_size > _MAX_FILE_BYTES:
+                skipped_files.append(f"{py_file.name} (>2MB)")
                 continue
             tree = ast.parse(py_file.read_text(encoding="utf-8-sig", errors="ignore"))
-        except (SyntaxError, ValueError, OSError):
+        except (SyntaxError, ValueError, OSError) as exc:
+            skipped_files.append(f"{py_file.name} ({type(exc).__name__})")
             continue
         aliases = _build_alias_map(tree)
         dispatch_tables = _collect_dict_dispatch_targets(tree, aliases)
@@ -331,6 +334,9 @@ def scan_python_code(
                 _collect_call_names(fn, aliases, dispatch_tables)
             )
         parsed_files.append((py_file, tree, aliases, dispatch_tables, registered_names, fn_nodes))
+
+    if skipped_files:
+        nodes[agent_id].metadata["skipped_files"] = skipped_files
 
     # 2-hop transitive call-graph propagation across repo helpers
     for _ in range(2):

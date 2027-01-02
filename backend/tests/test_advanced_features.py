@@ -311,6 +311,46 @@ def test_ast_const_folding_dict_dispatch_and_ts_comment_fp(tmp_path) -> None:
     assert len(ts_report.attack_paths) == 0
 
 
+def test_partial_coverage_warning_and_dense_cyclic_graph_dos_bounds(tmp_path) -> None:
+    import time
+    from aegisgraph.parsers.code_scanner import scan_python_code
+
+    # Malformed .py file must be surfaced in skipped_files (no silent fail-open)
+    bad_dir = tmp_path / "broken"
+    bad_dir.mkdir()
+    (bad_dir / "bad.py").write_text("def broken(:\n", encoding="utf-8")
+    graph = scan_python_code(bad_dir)
+    agent = next(n for n in graph.nodes if n.id == "agent_code_host")
+    assert any("bad.py" in s for s in agent.metadata.get("skipped_files", []))
+
+    # 35-tool dense cyclic mesh must stay bounded under max_paths=200 and finish well under 1s
+    nodes = [
+        GraphNode(id="entry_1", label="Untrusted Input", type=EntityType.ENTRY_POINT, is_untrusted_input=True),
+        GraphNode(id="agent_1", label="Hub Agent", type=EntityType.AGENT),
+        GraphNode(id="crown_1", label="Prod DB", type=EntityType.CROWN_JEWEL, is_private_data=True),
+        GraphNode(id="sink_1", label="External HTTP", type=EntityType.CROWN_JEWEL, is_private_data=False, is_exfiltration_sink=True),
+    ]
+    edges = [GraphEdge(id="e_in", source="entry_1", target="agent_1", type=EdgeType.INGESTS, mutable=False)]
+    for i in range(35):
+        nodes.append(GraphNode(id=f"tool_{i}", label=f"Tool {i}", type=EntityType.TOOL))
+        edges.append(GraphEdge(id=f"e_a_{i}", source="agent_1", target=f"tool_{i}", type=EdgeType.INVOKES))
+        for j in range(1, 6):
+            nxt = (i + j) % 35
+            edges.append(GraphEdge(id=f"e_m_{i}_{nxt}", source=f"tool_{i}", target=f"tool_{nxt}", type=EdgeType.INVOKES))
+        if i % 5 == 0:
+            edges.append(GraphEdge(id=f"e_db_{i}", source=f"tool_{i}", target="crown_1", type=EdgeType.READS))
+        if i % 7 == 0:
+            edges.append(GraphEdge(id=f"e_ex_{i}", source=f"tool_{i}", target="sink_1", type=EdgeType.EXFILTRATES_TO))
+
+    dense = SecurityGraph(name="DenseCyclic35", nodes=nodes, edges=edges, max_hops=5)
+    t0 = time.perf_counter()
+    rep = SecurityGraphEngine(dense).run_audit()
+    assert (time.perf_counter() - t0) < 1.0
+    assert rep.total_attack_paths <= 200
+    assert rep.global_risk_score >= 82.0
+
+
+
 
 
 

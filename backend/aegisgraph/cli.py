@@ -62,6 +62,17 @@ def _print_report(
     print(f"Attack Paths:  {report.total_attack_paths} (hops: {report.shortest_hop_depth or 0}-{report.longest_hop_depth or 0})")
     print(f"Latency:       {report.computation_ms:.2f} ms (deterministic NetworkX)")
 
+    skipped = [
+        item
+        for n in graph.nodes
+        for item in (n.metadata.get("skipped_files") or [])
+        if isinstance(n.metadata.get("skipped_files"), list)
+    ]
+    if skipped:
+        preview = ", ".join(str(s) for s in skipped[:5])
+        extra = f" (+{len(skipped) - 5} more)" if len(skipped) > 5 else ""
+        print(_ansi(f"[!] Partial Coverage: skipped {len(skipped)} file(s): {preview}{extra}", "1;33"))
+
     if report.lethal_trifectas:
         print("")
         print(_ansi(f"[!] LETHAL TRIFECTA DETECTED ({len(report.lethal_trifectas)})", "1;31"))
