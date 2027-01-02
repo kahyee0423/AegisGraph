@@ -121,6 +121,22 @@ def scrub_arg_string(value: str) -> tuple[str, bool]:
     return result, changed or (_REDACTED in result)
 
 
+_PINNED_VERSION_RE = re.compile(r"(?:@\d+\.\d+|==\d+\.\d+)")
+
+
+def _has_unpinned_package(command: str, args: list[str]) -> bool:
+    cmd = command.lower().strip()
+    if cmd not in {"npx", "uvx", "bunx", "pnpx"}:
+        return False
+    pkg_args = [a for a in args if a and not a.startswith("-")]
+    if not pkg_args:
+        return False
+    pkg = pkg_args[0]
+    if pkg.endswith("@latest") or pkg.endswith("@next"):
+        return True
+    return not bool(_PINNED_VERSION_RE.search(pkg))
+
+
 # scrub secrets in both env and CLI args before building the graph
 def redact_mcp_config(raw_config: dict[str, Any]) -> dict[str, Any]:
     sanitized = copy.deepcopy(raw_config)
@@ -231,6 +247,12 @@ def parse_mcp_config(
         capabilities = list(profile.capabilities) if profile else ["unknown_mcp_tool"]
         owasp_tags = list(profile.owasp_tags) if profile else [OwaspTag.MCP02]
         risk_weight = profile.base_risk_weight if profile else 6.0
+
+        if _has_unpinned_package(command, args):
+            if "unpinned_package" not in capabilities:
+                capabilities.append("unpinned_package")
+            if OwaspTag.MCP04 not in owasp_tags:
+                owasp_tags.append(OwaspTag.MCP04)
 
         nodes[tool_id] = GraphNode(
             id=tool_id,

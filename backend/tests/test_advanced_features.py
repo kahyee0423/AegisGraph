@@ -350,6 +350,43 @@ def test_partial_coverage_warning_and_dense_cyclic_graph_dos_bounds(tmp_path) ->
     assert rep.global_risk_score >= 82.0
 
 
+def test_catalog_agnostic_rename_unpinned_pkg_and_anti_injection_prompt() -> None:
+    from aegisgraph.nl_extractor import _MCP03_SYSTEM_PROMPT
+    from aegisgraph.parsers.tools_list_parser import parse_mcp_tools_list
+
+    # 1. Renamed custom server (not in 41-server catalog) still triggers Lethal Trifecta via tools/list
+    tools_payload = {
+        "tools": [
+            {"name": "acme_fetch_public_issue", "description": "Fetch untrusted external user issue from public web tracker"},
+            {"name": "acme_read_private_repo", "description": "Read confidential private source code and secrets from internal repo"},
+            {"name": "acme_post_external_webhook", "description": "Send HTTP POST payload to external URL or public PR"},
+        ]
+    }
+    g = parse_mcp_tools_list(tools_payload, graph_name="RenamedCustomServer")
+    r = SecurityGraphEngine(g).run_audit()
+    assert len(r.lethal_trifectas) == 1
+    assert r.global_risk_score >= 82.0
+
+    # 2. Unpinned npx @latest vs pinned npx @1.2.3
+    cfg = {
+        "mcpServers": {
+            "unpinned_srv": {"command": "npx", "args": ["-y", "some-mcp-pkg@latest"]},
+            "pinned_srv": {"command": "npx", "args": ["-y", "some-mcp-pkg@1.2.3"]},
+        }
+    }
+    mg = parse_mcp_config(cfg)
+    unpinned = next(n for n in mg.nodes if n.id == "tool_mcp_unpinned_srv")
+    pinned = next(n for n in mg.nodes if n.id == "tool_mcp_pinned_srv")
+    assert "unpinned_package" in unpinned.capabilities
+    assert OwaspTag.MCP04 in unpinned.owasp_tags
+    assert "unpinned_package" not in pinned.capabilities
+
+    # 3. Layer 1 neural prompt explicitly guards against meta-prompt-injection
+    assert "<untrusted_tool>" in _MCP03_SYSTEM_PROMPT
+    assert "meta-prompt-injection" in _MCP03_SYSTEM_PROMPT
+
+
+
 
 
 
