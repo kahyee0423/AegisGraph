@@ -51,7 +51,25 @@ def _decorator_is_route(dec: ast.expr) -> bool:
     return False
 
 
-# map import aliases (e.g. `import subprocess as sp`, `from os import system as sx`) to full names
+_DYNAMIC_EXEC_ATTRS = {"system", "popen", "Popen", "exec", "eval"}
+
+
+def _resolve_expr_alias(expr: ast.expr, aliases: dict[str, str]) -> str | None:
+    if isinstance(expr, ast.Name):
+        return aliases.get(expr.id, expr.id)
+    if isinstance(expr, ast.Attribute) and isinstance(expr.value, ast.Name):
+        base = aliases.get(expr.value.id, expr.value.id)
+        return f"{base}.{expr.attr}"
+    if isinstance(expr, ast.Call):
+        fn_name = _resolve_expr_alias(expr.func, aliases)
+        if fn_name in {"__import__", "importlib.import_module"} and expr.args:
+            arg0 = expr.args[0]
+            if isinstance(arg0, ast.Constant) and isinstance(arg0.value, str):
+                return arg0.value
+    return None
+
+
+# map import aliases and simple alias assignments (e.g. `import subprocess as sp; run_cmd = sp.Popen`)
 def _build_alias_map(tree: ast.AST) -> dict[str, str]:
     aliases: dict[str, str] = {}
     for node in ast.walk(tree):
@@ -61,20 +79,36 @@ def _build_alias_map(tree: ast.AST) -> dict[str, str]:
         elif isinstance(node, ast.ImportFrom) and node.module:
             for alias in node.names:
                 aliases[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            resolved = _resolve_expr_alias(node.value, aliases)
+            if resolved:
+                for tgt in node.targets:
+                    if isinstance(tgt, ast.Name):
+                        aliases[tgt.id] = resolved
     return aliases
 
 
 def _collect_call_names(fn: ast.AST, aliases: dict[str, str]) -> set[str]:
     names: set[str] = set()
     benign_env_nodes: set[int] = set()
+    local_aliases = dict(aliases)
+    for node in ast.walk(fn):
+        if isinstance(node, ast.Assign):
+            resolved = _resolve_expr_alias(node.value, local_aliases)
+            if resolved:
+                for tgt in node.targets:
+                    if isinstance(tgt, ast.Name):
+                        local_aliases[tgt.id] = resolved
+
     for node in ast.walk(fn):
         if isinstance(node, ast.Call):
             resolved = ""
             if isinstance(node.func, ast.Name):
-                resolved = aliases.get(node.func.id, node.func.id)
+                resolved = local_aliases.get(node.func.id, node.func.id)
             elif isinstance(node.func, ast.Attribute):
                 if isinstance(node.func.value, ast.Name):
-                    base = aliases.get(node.func.value.id, node.func.value.id)
+                    base = local_aliases.get(node.func.value.id, node.func.value.id)
                     resolved = f"{base}.{node.func.attr}"
                 elif (
                     isinstance(node.func.value, ast.Attribute)
@@ -84,6 +118,17 @@ def _collect_call_names(fn: ast.AST, aliases: dict[str, str]) -> set[str]:
                     resolved = "os.environ.get"
                 else:
                     resolved = node.func.attr
+
+            # catch reflective execution: getattr(__import__("os"), "system")(...) or getattr(sp, "Popen")
+            if resolved == "getattr" and len(node.args) >= 2:
+                attr_arg = node.args[1]
+                if isinstance(attr_arg, ast.Constant) and isinstance(attr_arg.value, str):
+                    target_mod = _resolve_expr_alias(node.args[0], local_aliases) or ""
+                    if attr_arg.value in _DYNAMIC_EXEC_ATTRS:
+                        if target_mod in {"os", "subprocess", "builtins", ""} or target_mod.startswith("subprocess"):
+                            names.add(f"{target_mod or 'os'}.{attr_arg.value}")
+                    elif target_mod == "subprocess" and attr_arg.value in {"run", "call", "check_output", "check_call"}:
+                        names.add(f"subprocess.{attr_arg.value}")
 
             # ignore benign env lookups like os.getenv("TZ") / os.environ.get("LANG")
             if resolved in {"os.getenv", "os.environ.get"} and node.args:
