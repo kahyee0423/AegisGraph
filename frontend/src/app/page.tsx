@@ -48,7 +48,7 @@ export default function AegisGraphDashboard() {
       setError(
         err instanceof Error
           ? err.message
-          : "Failed to connect to AegisGraph backend."
+          : "Failed to connect to MCP Attack Graph backend."
       );
     } finally {
       setLoading(false);
@@ -69,7 +69,7 @@ export default function AegisGraphDashboard() {
         setError(
           err instanceof Error
             ? err.message
-            : "Cannot reach AegisGraph backend."
+            : "Cannot reach MCP Attack Graph backend."
         );
       });
   }, [loadPreset]);

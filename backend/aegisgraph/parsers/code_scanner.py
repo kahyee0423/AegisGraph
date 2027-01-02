@@ -16,6 +16,7 @@ from aegisgraph.schema import (
 )
 
 _SKIP_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", ".next", "dist", "build"}
+_MAX_FILE_BYTES = 2 * 1024 * 1024
 _TOOL_DECORATORS = {"tool", "function_tool", "mcp_tool", "call_tool"}
 _ROUTE_DECORATORS = {"post", "put", "patch", "get", "route"}
 _POISON_RE = re.compile(
@@ -203,8 +204,10 @@ def scan_python_code(
     repo_calls: dict[str, set[str]] = {}
     for py_file in py_files:
         try:
-            tree = ast.parse(py_file.read_text(encoding="utf-8", errors="ignore"))
-        except SyntaxError:
+            if py_file.stat().st_size > _MAX_FILE_BYTES:
+                continue
+            tree = ast.parse(py_file.read_text(encoding="utf-8-sig", errors="ignore"))
+        except (SyntaxError, ValueError, OSError):
             continue
         aliases = _build_alias_map(tree)
         registered_names = _collect_registered_tool_names(tree)

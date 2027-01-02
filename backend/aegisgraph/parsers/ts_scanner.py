@@ -17,6 +17,7 @@ from aegisgraph.schema import (
 
 _TS_EXTS = {".ts", ".tsx", ".js", ".mjs", ".cjs"}
 _SKIP_DIRS = {".git", "node_modules", ".next", "dist", "build", "coverage", ".venv", "venv"}
+_MAX_FILE_BYTES = 2 * 1024 * 1024
 _BENIGN_NODE_ENV = {"NODE_ENV", "PORT", "HOST", "TZ", "LANG", "DEBUG", "LOG_LEVEL", "PWD", "HOME"}
 
 # patterns matching @modelcontextprotocol/sdk, Vercel AI SDK, and LangChain.js tool registrations
@@ -173,7 +174,12 @@ def scan_ts_code(
     )
 
     for ts_file in ts_files:
-        text = ts_file.read_text(encoding="utf-8", errors="ignore")
+        try:
+            if ts_file.stat().st_size > _MAX_FILE_BYTES:
+                continue
+            text = ts_file.read_text(encoding="utf-8-sig", errors="ignore")
+        except OSError:
+            continue
         for tool_name, desc, body, line_no in _extract_ts_tools(text):
             tool_id = f"tool_ts_{re.sub(r'[^a-z0-9]+', '_', tool_name.lower()).strip('_') or 'tool'}"
 

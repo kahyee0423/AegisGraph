@@ -172,13 +172,13 @@ export function Sidebar({
   };
 
   return (
-    <aside className="w-80 shrink-0 h-full border-r border-white/[0.06] bg-[#090d16] flex flex-col">
+    <aside className="w-96 shrink-0 h-full border-r border-white/[0.06] bg-[#090d16] flex flex-col">
       {/* Brand + Live Score Header */}
       <div className="px-4 py-3.5 border-b border-white/[0.06] flex items-center justify-between">
         <div className="flex items-center gap-2">
           <Shield className="w-4 h-4 text-rose-400" />
           <span className="text-sm font-semibold text-slate-100 tracking-tight">
-            AegisGraph
+            MCP Attack Graph
           </span>
         </div>
         {report && (

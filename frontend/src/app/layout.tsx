@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "AegisGraph — Neurosymbolic Attack-Path & Blast-Radius Engine",
+  title: "MCP Attack Graph — Neurosymbolic Attack-Path & Blast-Radius Engine",
   description:
     "BloodHound for the Agentic AI & MCP Era. Deterministic multi-hop attack-path analysis, Lethal Trifecta detection, and interactive What-If remediation.",
 };
