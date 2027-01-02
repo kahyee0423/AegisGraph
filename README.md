@@ -18,8 +18,9 @@ AegisGraph models multi-hop privilege escalation, branching **Lethal Trifectas**
                            (NL extraction & MCP03)                                   • Weighted Super-S/T Min-Cut     CI Exit Code & Cypher
 ```
 
-* **Explicit Provenance:** Deterministic edges (parsed from `.cursor/mcp.json`, `.vscode/mcp.json`, `claude_desktop_config.json`, Python AST `@tool` code, and OSV.dev CVEs) render as **solid lines**; neural/heuristic edges (`provenance="inferred"`) render as **dashed lines** with confidence scores for human verification.
+* **Explicit Provenance:** Deterministic edges (parsed from `.cursor/mcp.json`, `.vscode/mcp.json`, `claude_desktop_config.json`, MCP `tools/list` JSON, Python `@tool` AST, TypeScript/JS MCP & AI SDK code, and OSV.dev CVEs) render as **solid lines**; neural/heuristic edges (`provenance="inferred"`) render as **dashed lines** with confidence scores for human verification.
 * **Defense-in-Depth Secret Handling:** Both `env` values and secrets inside CLI `args` (connection URLs, `sk-`, `ghp_`, `xoxb-`, `ATATT3x`, `AKIA`, `--api-key=`) are scrubbed locally in the browser (`frontend/src/lib/redact.ts`) before any payload leaves the user's machine.
+* **Auto-Fix Diffs & Policy-as-Code:** `--fix` (and `POST /remediate` / SARIF 2.1.0 `fixes`) generates unified Git Diff remediation patches, while `.aegisgraph.yml` configures `ignore_paths`, `allow_trifecta`, `trusted_domains`, and `fail_on` gates.
 
 ---
 
@@ -47,10 +48,10 @@ Full reproducible reports: [benchmarks/results/summary.md](benchmarks/results/su
 ```bash
 pip install -e ./backend
 
-# Scan Cursor / Claude Desktop / VS Code mcp.json (exits 1 on Critical)
-aegisgraph scan .cursor/mcp.json --export-cypher graph.cypher --export-json report.json
+# Scan Cursor / Claude Desktop / VS Code mcp.json with Auto-Fix diffs + SARIF 2.1.0
+aegisgraph scan .cursor/mcp.json --fix --export-sarif aegisgraph.sarif
 
-# Scan a Python agent repo (@tool / @mcp.tool AST static analysis)
+# Scan Python or TypeScript/JS agent repos (honors .aegisgraph.yml if present)
 aegisgraph scan ./my_agent_repo --no-osv
 
 # Optional Layer 1 neural MCP03 screening (requires GEMINI_API_KEY)
@@ -74,14 +75,14 @@ npm run dev
 ---
 
 ## Deployment & CI/CD
-* **GitHub Actions (PR Security Gate + Security Tab):** Ready-to-use workflow in [.github/workflows/aegisgraph.yml](.github/workflows/aegisgraph.yml) — scans `*mcp*.json` and Python `@tool` files on every PR and uploads SARIF 2.1.0 to GitHub Code Scanning.
+* **GitHub Actions CI & Security Gate:** [.github/workflows/ci.yml](.github/workflows/ci.yml) runs `pytest` (`34/34`) and `next build` on every push/PR; [.github/workflows/aegisgraph.yml](.github/workflows/aegisgraph.yml) scans `*mcp*.json` and agent code and uploads SARIF 2.1.0 (with native `fixes`) to GitHub Code Scanning.
 * **Backend (GCP Cloud Run):** Build directly from `backend/Dockerfile` and set `ALLOWED_ORIGINS` (and optionally `GEMINI_API_KEY`).
 * **Frontend (GCP Cloud Run or Vercel):** Deploy `frontend/Dockerfile` with runtime `BACKEND_API_URL` (zero CORS, no rebuild needed) or deploy `frontend/` to Vercel with `NEXT_PUBLIC_API_URL`.
 
 ## V2 Roadmap
 * **`--deep` Heuristic Taint Mode:** Opt-in AST tracking for LLM SDK responses (`openai`, `anthropic`, `litellm`, `google-genai`) flowing directly into `subprocess`/`eval`/`exec` in custom runtimes while preserving `0%` false positives in default mode.
 * **Inline Directives (`# aegis:tool(...)`):** Zero-overhead source annotations for bespoke agent loops and non-standard tool registries.
-* **TypeScript / Node MCP AST Scanner:** Static analysis for `@modelcontextprotocol/sdk` TypeScript servers alongside `mcp.json` and `tools/list`.
+* **Tree-Sitter Multi-Language AST Backend:** Upgrade the TypeScript/JS scanner to full `tree-sitter` cross-file call graphs and add Go/Rust MCP server support.
 
 ## License
 MIT — see [LICENSE](LICENSE).

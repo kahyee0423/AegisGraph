@@ -147,7 +147,7 @@ def export_sarif(
                     "driver": {
                         "name": "AegisGraph",
                         "version": "0.1.0",
-                        "informationUri": "https://github.com/aegisgraph/aegisgraph",
+                        "informationUri": "https://github.com/kahyee0423/AegisGraph",
                         "rules": list(rules.values()),
                     }
                 },
