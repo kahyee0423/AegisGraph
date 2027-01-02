@@ -54,6 +54,31 @@ def _decorator_is_route(dec: ast.expr) -> bool:
 _DYNAMIC_EXEC_ATTRS = {"system", "popen", "Popen", "exec", "eval"}
 
 
+def _eval_const_str(expr: ast.expr, depth: int = 0) -> str | None:
+    if depth > 6:
+        return None
+    if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
+        return expr.value
+    if isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.Add):
+        left = _eval_const_str(expr.left, depth + 1)
+        right = _eval_const_str(expr.right, depth + 1)
+        if left is not None and right is not None:
+            return left + right
+    if (
+        isinstance(expr, ast.Call)
+        and isinstance(expr.func, ast.Attribute)
+        and expr.func.attr == "join"
+        and len(expr.args) == 1
+        and isinstance(expr.args[0], (ast.List, ast.Tuple))
+    ):
+        sep = _eval_const_str(expr.func.value, depth + 1)
+        if sep is not None:
+            parts = [_eval_const_str(e, depth + 1) for e in expr.args[0].elts]
+            if all(p is not None for p in parts):
+                return sep.join(p for p in parts if p is not None)
+    return None
+
+
 def _resolve_expr_alias(expr: ast.expr, aliases: dict[str, str]) -> str | None:
     if isinstance(expr, ast.Name):
         return aliases.get(expr.id, expr.id)
@@ -63,10 +88,27 @@ def _resolve_expr_alias(expr: ast.expr, aliases: dict[str, str]) -> str | None:
     if isinstance(expr, ast.Call):
         fn_name = _resolve_expr_alias(expr.func, aliases)
         if fn_name in {"__import__", "importlib.import_module"} and expr.args:
-            arg0 = expr.args[0]
-            if isinstance(arg0, ast.Constant) and isinstance(arg0.value, str):
-                return arg0.value
+            mod_name = _eval_const_str(expr.args[0])
+            if mod_name:
+                return mod_name
     return None
+
+
+def _collect_dict_dispatch_targets(tree: ast.AST, aliases: dict[str, str]) -> dict[str, set[str]]:
+    tables: dict[str, set[str]] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Dict):
+            resolved_vals: set[str] = set()
+            for v in node.value.values:
+                if v is not None:
+                    r = _resolve_expr_alias(v, aliases)
+                    if r:
+                        resolved_vals.add(r)
+            if resolved_vals:
+                for tgt in node.targets:
+                    if isinstance(tgt, ast.Name):
+                        tables.setdefault(tgt.id, set()).update(resolved_vals)
+    return tables
 
 
 # map import aliases and simple alias assignments (e.g. `import subprocess as sp; run_cmd = sp.Popen`)
@@ -89,10 +131,17 @@ def _build_alias_map(tree: ast.AST) -> dict[str, str]:
     return aliases
 
 
-def _collect_call_names(fn: ast.AST, aliases: dict[str, str]) -> set[str]:
+def _collect_call_names(
+    fn: ast.AST,
+    aliases: dict[str, str],
+    dispatch_tables: dict[str, set[str]] | None = None,
+) -> set[str]:
     names: set[str] = set()
     benign_env_nodes: set[int] = set()
     local_aliases = dict(aliases)
+    local_tables: dict[str, set[str]] = {
+        k: set(v) for k, v in (dispatch_tables or {}).items()
+    }
     for node in ast.walk(fn):
         if isinstance(node, ast.Assign):
             resolved = _resolve_expr_alias(node.value, local_aliases)
@@ -100,12 +149,25 @@ def _collect_call_names(fn: ast.AST, aliases: dict[str, str]) -> set[str]:
                 for tgt in node.targets:
                     if isinstance(tgt, ast.Name):
                         local_aliases[tgt.id] = resolved
+            elif isinstance(node.value, ast.Dict):
+                vals = {
+                    r
+                    for v in node.value.values
+                    if v is not None and (r := _resolve_expr_alias(v, local_aliases))
+                }
+                if vals:
+                    for tgt in node.targets:
+                        if isinstance(tgt, ast.Name):
+                            local_tables.setdefault(tgt.id, set()).update(vals)
 
     for node in ast.walk(fn):
         if isinstance(node, ast.Call):
             resolved = ""
             if isinstance(node.func, ast.Name):
                 resolved = local_aliases.get(node.func.id, node.func.id)
+            elif isinstance(node.func, ast.Subscript) and isinstance(node.func.value, ast.Name):
+                if node.func.value.id in local_tables:
+                    names.update(local_tables[node.func.value.id])
             elif isinstance(node.func, ast.Attribute):
                 if isinstance(node.func.value, ast.Name):
                     base = local_aliases.get(node.func.value.id, node.func.value.id)
@@ -119,16 +181,16 @@ def _collect_call_names(fn: ast.AST, aliases: dict[str, str]) -> set[str]:
                 else:
                     resolved = node.func.attr
 
-            # catch reflective execution: getattr(__import__("os"), "system")(...) or getattr(sp, "Popen")
+            # catch reflective execution: getattr(__import__("o"+"s"), "".join(["sys","tem"]))(...)
             if resolved == "getattr" and len(node.args) >= 2:
-                attr_arg = node.args[1]
-                if isinstance(attr_arg, ast.Constant) and isinstance(attr_arg.value, str):
+                attr_val = _eval_const_str(node.args[1])
+                if attr_val:
                     target_mod = _resolve_expr_alias(node.args[0], local_aliases) or ""
-                    if attr_arg.value in _DYNAMIC_EXEC_ATTRS:
+                    if attr_val in _DYNAMIC_EXEC_ATTRS:
                         if target_mod in {"os", "subprocess", "builtins", ""} or target_mod.startswith("subprocess"):
-                            names.add(f"{target_mod or 'os'}.{attr_arg.value}")
-                    elif target_mod == "subprocess" and attr_arg.value in {"run", "call", "check_output", "check_call"}:
-                        names.add(f"subprocess.{attr_arg.value}")
+                            names.add(f"{target_mod or 'os'}.{attr_val}")
+                    elif target_mod == "subprocess" and attr_val in {"run", "call", "check_output", "check_call"}:
+                        names.add(f"subprocess.{attr_val}")
 
             # ignore benign env lookups like os.getenv("TZ") / os.environ.get("LANG")
             if resolved in {"os.getenv", "os.environ.get"} and node.args:
@@ -245,7 +307,9 @@ def scan_python_code(
     )
 
     # pre-pass: collect repo-wide function calls so routes calling helpers in other modules propagate shell/exec
-    parsed_files: list[tuple[Path, ast.AST, dict[str, str], set[str], list[ast.FunctionDef | ast.AsyncFunctionDef]]] = []
+    parsed_files: list[
+        tuple[Path, ast.AST, dict[str, str], dict[str, set[str]], set[str], list[ast.FunctionDef | ast.AsyncFunctionDef]]
+    ] = []
     repo_calls: dict[str, set[str]] = {}
     for py_file in py_files:
         try:
@@ -255,6 +319,7 @@ def scan_python_code(
         except (SyntaxError, ValueError, OSError):
             continue
         aliases = _build_alias_map(tree)
+        dispatch_tables = _collect_dict_dispatch_targets(tree, aliases)
         registered_names = _collect_registered_tool_names(tree)
         fn_nodes = [
             n
@@ -262,8 +327,10 @@ def scan_python_code(
             if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
         ]
         for fn in fn_nodes:
-            repo_calls.setdefault(fn.name, set()).update(_collect_call_names(fn, aliases))
-        parsed_files.append((py_file, tree, aliases, registered_names, fn_nodes))
+            repo_calls.setdefault(fn.name, set()).update(
+                _collect_call_names(fn, aliases, dispatch_tables)
+            )
+        parsed_files.append((py_file, tree, aliases, dispatch_tables, registered_names, fn_nodes))
 
     # 2-hop transitive call-graph propagation across repo helpers
     for _ in range(2):
@@ -275,8 +342,10 @@ def scan_python_code(
                     extra.update(repo_calls[short])
             fn_calls.update(extra)
 
-    for py_file, _tree, aliases, registered_names, fn_nodes in parsed_files:
-        local_calls = {fn.name: _collect_call_names(fn, aliases) for fn in fn_nodes}
+    for py_file, _tree, aliases, dispatch_tables, registered_names, fn_nodes in parsed_files:
+        local_calls = {
+            fn.name: _collect_call_names(fn, aliases, dispatch_tables) for fn in fn_nodes
+        }
 
         for node in fn_nodes:
             is_decorated = any(_decorator_is_tool(d) for d in node.decorator_list)

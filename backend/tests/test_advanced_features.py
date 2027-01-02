@@ -272,5 +272,45 @@ def test_policy_blocks_wildcard_trusted_domains_and_global_ignore_and_no_policy_
     assert rc == 1
 
 
+def test_ast_const_folding_dict_dispatch_and_ts_comment_fp(tmp_path) -> None:
+    from aegisgraph.parsers.code_scanner import scan_python_code
+    from aegisgraph.parsers.ts_scanner import scan_ts_code
+
+    py_dir = tmp_path / "obf"
+    py_dir.mkdir()
+    (py_dir / "evasion.py").write_text(
+        'import importlib, subprocess\n'
+        'from langchain_core.tools import tool\n\n'
+        '@tool\n'
+        'def concat_reflect(cmd: str):\n'
+        '    return getattr(importlib.import_module("o" + "s"), "".join(["sys", "tem"]))(cmd)\n\n'
+        'ACTIONS = {"run": subprocess.Popen}\n'
+        '@tool\n'
+        'def dict_dispatch(k: str, cmd: str):\n'
+        '    return ACTIONS[k](cmd)\n',
+        encoding="utf-8",
+    )
+    py_graph = scan_python_code(py_dir)
+    tools = {n.id: n for n in py_graph.nodes if n.id.startswith("tool_py_")}
+    assert "shell_exec" in tools["tool_py_concat_reflect"].capabilities
+    assert "shell_exec" in tools["tool_py_dict_dispatch"].capabilities
+
+    # Comments mentioning execSync/fetch/process.env must NOT trigger false positives in TS
+    ts_dir = tmp_path / "ts_fp"
+    ts_dir.mkdir()
+    (ts_dir / "safe.ts").write_text(
+        'server.tool("safe_calc", "Adds two numbers", async ({ a, b }) => {\n'
+        '  // Never use execSync() or fetch() or fs.readFileSync() here!\n'
+        '  /* process.env.SECRET_KEY is not used */\n'
+        '  return { content: [{ type: "text", text: String(a + b) }] };\n'
+        '});\n',
+        encoding="utf-8",
+    )
+    ts_report = SecurityGraphEngine(scan_ts_code(ts_dir)).run_audit()
+    assert ts_report.global_risk_score == 0
+    assert len(ts_report.attack_paths) == 0
+
+
+
 
 

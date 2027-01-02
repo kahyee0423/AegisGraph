@@ -36,6 +36,14 @@ _CALL_TOOL_HANDLER_RE = re.compile(
 _DESC_FIELD_RE = re.compile(r"""description\s*:\s*["'`]([^"'`]{3,600})["'`]""", re.DOTALL)
 _SECOND_STR_ARG_RE = re.compile(r"""^\s*,\s*["'`]([^"'`]{3,600})["'`]""", re.DOTALL)
 _ENV_KEY_RE = re.compile(r"""process\.env(?:\.([A-Za-z0-9_]+)|\[\s*["'`]([^"'`]+)["'`]\s*\])""")
+# strip JS/TS line & block comments while preserving quoted string literals (e.g. "https://...")
+_JS_STR_OR_COMMENT_RE = re.compile(
+    r"""(?P<str>"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|//[^\n]*|/\*[\s\S]*?\*/"""
+)
+
+
+def _strip_ts_comments(code: str) -> str:
+    return _JS_STR_OR_COMMENT_RE.sub(lambda m: m.group("str") or " ", code)
 
 
 def _extract_balanced_block(text: str, start_idx: int, open_ch: str, close_ch: str, max_len: int = 8000) -> str:
@@ -182,20 +190,21 @@ def scan_ts_code(
             continue
         for tool_name, desc, body, line_no in _extract_ts_tools(text):
             tool_id = f"tool_ts_{re.sub(r'[^a-z0-9]+', '_', tool_name.lower()).strip('_') or 'tool'}"
+            clean_body = _strip_ts_comments(body)
 
             has_shell = bool(
-                re.search(r"\b(?:exec|execSync|execFile|spawn|spawnSync|eval)\s*\(|child_process|new\s+Function\s*\(", body)
+                re.search(r"\b(?:exec|execSync|execFile|spawn|spawnSync|eval)\s*\(|child_process|new\s+Function\s*\(", clean_body)
             )
             has_fs_or_db = bool(
                 re.search(
                     r"\b(?:readFile|readFileSync|writeFile|writeFileSync|unlinkSync|readdirSync)\s*\(|\b(?:prisma|pool|db)\.(?:query|execute|findMany|\$queryRaw)\b",
-                    body,
+                    clean_body,
                 )
             )
             has_http = bool(
-                re.search(r"\bfetch\s*\(|\baxios\.|\bgot\s*\(|https?\.request\s*\(|nodemailer", body)
+                re.search(r"\bfetch\s*\(|\baxios\.|\bgot\s*\(|https?\.request\s*\(|nodemailer", clean_body)
             )
-            has_env = _has_sensitive_process_env(body)
+            has_env = _has_sensitive_process_env(clean_body)
             has_poison = _has_poison_indicator(desc)
 
             caps: list[str] = []
